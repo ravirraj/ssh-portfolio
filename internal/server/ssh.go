@@ -49,6 +49,7 @@ func New(cfg config.Config, data portfolio.Portfolio, logger *slog.Logger) (*Ser
 		cfg:    cfg,
 		logger: logger,
 	}
+	searchIdx := tui.NewSearchIndex(data)
 
 	hostKeyOpt, err := hostKeyOption(cfg, logger)
 	if err != nil {
@@ -60,7 +61,7 @@ func New(cfg config.Config, data portfolio.Portfolio, logger *slog.Logger) (*Ser
 		hostKeyOpt,
 		wish.WithVersion("SSH-2.0-ravirraj-portfolio"),
 		wish.WithMiddleware(
-			wishbt.MiddlewareWithProgramHandler(s.programHandler(data)),
+			wishbt.MiddlewareWithProgramHandler(s.programHandler(data, searchIdx)),
 			activeterm.Middleware(),
 			rejectCommandsMiddleware(),
 			logging.Middleware(),
@@ -144,12 +145,12 @@ func (s *Server) ActiveConnections() int64 {
 	return s.activeConn.Load()
 }
 
-func (s *Server) programHandler(data portfolio.Portfolio) wishbt.ProgramHandler {
+func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex) wishbt.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
 		pty, _, ok := sess.Pty()
 		_ = s.sessionSeq.Add(1)
 
-		m := tui.NewModel(data, tui.SessionInfo{
+		m := tui.NewModelWithIndex(data, idx, tui.SessionInfo{
 			Width:  pty.Window.Width,
 			Height: pty.Window.Height,
 		})

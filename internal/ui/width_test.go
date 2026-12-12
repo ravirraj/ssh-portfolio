@@ -43,3 +43,38 @@ func TestWrapRespectsMaxWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestSafeHyperlinksAndPipelineFallback(t *testing.T) {
+	// Valid HTTPS & mailto links produce OSC 8 sequences with unchanged display width.
+	link := Hyperlink("https://ravirraj.dev", "https://ravirraj.dev")
+	if !strings.Contains(link, "\x1b]8;;https://ravirraj.dev") {
+		t.Errorf("expected OSC 8 hyperlink, got %q", link)
+	}
+	if w := DisplayWidth(link); w != len("https://ravirraj.dev") {
+		t.Errorf("OSC 8 hyperlink changed display width: got %d, want %d", w, len("https://ravirraj.dev"))
+	}
+
+	// Unsafe schemes or control characters are rejected cleanly.
+	if ValidPublicURL("javascript:alert(1)") {
+		t.Error("expected javascript: URL to be rejected")
+	}
+	if ValidPublicURL("https://example.com/\x1b[31m") {
+		t.Error("expected URL with control character to be rejected")
+	}
+	fallback := Hyperlink("javascript:alert(1)", "bad\x1burl")
+	if strings.Contains(fallback, "\x1b") {
+		t.Errorf("expected control chars stripped from fallback, got %q", fallback)
+	}
+
+	// Narrow pipeline falls back to numbered list without pipe connectors.
+	theme := DefaultTheme()
+	steps := []string{"Audio input", "FFmpeg decoding", "Indexed matching"}
+	narrow := RenderPipeline(theme, steps, 28)
+	if len(narrow) != 3 || strings.Contains(strings.Join(narrow, "\n"), "│") {
+		t.Errorf("expected numbered plain-text fallback at width 28, got %v", narrow)
+	}
+	wide := RenderPipeline(theme, steps, 50)
+	if !strings.Contains(strings.Join(wide, "\n"), "│") {
+		t.Errorf("expected vertical connector at width 50, got %v", wide)
+	}
+}

@@ -324,6 +324,41 @@ func RenderFooter(t Theme, hints []KeyHint, width int, scrollInfo string) string
 	return PadRight(left, width)
 }
 
+// RenderPipeline renders a compact vertical architecture flow on wide/medium terminals,
+// falling back to a plain-text numbered list on narrow terminals.
+func RenderPipeline(t Theme, steps []string, width int) []string {
+	if len(steps) == 0 || width <= 0 {
+		return nil
+	}
+
+	if width < 36 {
+		out := make([]string, 0, len(steps))
+		for i, step := range steps {
+			prefix := fmt.Sprintf("%d. ", i+1)
+			wrapped := Wrap(step, Clamp(width-len(prefix), 8, width))
+			for idx, wl := range wrapped {
+				if idx == 0 {
+					out = append(out, t.SecondaryText.Render(prefix+wl))
+				} else {
+					out = append(out, t.SecondaryText.Render(strings.Repeat(" ", len(prefix))+wl))
+				}
+			}
+		}
+		return out
+	}
+
+	out := make([]string, 0, len(steps)*2)
+	for i, step := range steps {
+		for _, wl := range Wrap(step, width) {
+			out = append(out, t.Body.Render(wl))
+		}
+		if i < len(steps)-1 {
+			out = append(out, "    "+t.Separator.Render("│"))
+		}
+	}
+	return out
+}
+
 // JoinTwoPane combines navLines and contentLines with a single vertical separator.
 func JoinTwoPane(t Theme, navLines, contentLines []string, navWidth, contentWidth, height int) string {
 	if height <= 0 {

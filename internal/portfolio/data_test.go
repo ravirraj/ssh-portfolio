@@ -20,11 +20,23 @@ func TestLoadPortfolio(t *testing.T) {
 	if len(p.Projects) != 4 {
 		t.Errorf("len(Projects) = %d, want 4", len(p.Projects))
 	}
+	for _, proj := range p.Projects {
+		if proj.Overview == "" || len(proj.KeyDecisions) == 0 || len(proj.Pipeline) == 0 {
+			t.Errorf("project %q missing Phase 3 detail fields", proj.Title)
+		}
+	}
 	if p.DocumentedPRCount() != 5 {
 		t.Errorf("DocumentedPRCount() = %d, want 5", p.DocumentedPRCount())
 	}
 	if len(p.OpenSource) != 2 {
 		t.Errorf("len(OpenSource) = %d, want 2", len(p.OpenSource))
+	}
+	for _, c := range p.OpenSource {
+		for _, pr := range c.PRs {
+			if pr.Status != "Merged" || pr.Problem == "" || len(pr.Changes) == 0 || pr.Significance == "" {
+				t.Errorf("PR #%d missing Phase 3 detail fields", pr.Number)
+			}
+		}
 	}
 }
 

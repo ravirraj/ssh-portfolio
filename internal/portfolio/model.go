@@ -49,6 +49,7 @@ type Project struct {
 	Slug              string
 	Title             string
 	Tagline           string
+	Overview          string
 	Year              string
 	Role              string
 	Category          string
@@ -58,17 +59,24 @@ type Project struct {
 	Metrics           []Metric
 	RepoURL           string
 	Problem           string
+	Pipeline          []string
 	TechnicalApproach []string
+	KeyDecisions      []string
 	BenchmarkNote     string
 }
 
 // PullRequest documents a merged open-source pull request.
 type PullRequest struct {
-	Number      int
-	Title       string
-	URL         string
-	MergedAt    string
-	Description string
+	Number       int
+	Title        string
+	Status       string
+	URL          string
+	MergedAt     string
+	Description  string
+	Problem      string
+	Changes      []string
+	Significance string
+	Validation   string
 }
 
 // Contribution groups open-source PRs by organization/repository.
@@ -195,6 +203,12 @@ func (p Portfolio) Validate() error {
 		if len(proj.Stack) == 0 {
 			errs = append(errs, fmt.Errorf("projects[%d].stack must not be empty", i))
 		}
+		if strings.TrimSpace(proj.Overview) == "" {
+			errs = append(errs, fmt.Errorf("projects[%d].overview is required", i))
+		}
+		if len(proj.KeyDecisions) == 0 {
+			errs = append(errs, fmt.Errorf("projects[%d].key_decisions must not be empty", i))
+		}
 	}
 
 	if len(p.OpenSource) == 0 {
@@ -210,6 +224,9 @@ func (p Portfolio) Validate() error {
 		for j, pr := range contrib.PRs {
 			if pr.Number <= 0 {
 				errs = append(errs, fmt.Errorf("open_source[%d].prs[%d].number must be positive", i, j))
+			}
+			if strings.TrimSpace(pr.Status) == "" {
+				errs = append(errs, fmt.Errorf("open_source[%d].prs[%d].status is required", i, j))
 			}
 			if strings.TrimSpace(pr.URL) == "" {
 				errs = append(errs, fmt.Errorf("open_source[%d].prs[%d].url is required", i, j))

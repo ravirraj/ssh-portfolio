@@ -1,11 +1,51 @@
 package ui
 
 import (
+	"net/url"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
+
+// SanitizeText strips ASCII control characters (except space) from untrusted strings.
+func SanitizeText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// ValidPublicURL checks that rawURL is a safe http, https, or mailto URL without control characters.
+func ValidPublicURL(rawURL string) bool {
+	if rawURL == "" || SanitizeText(rawURL) != rawURL {
+		return false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return u.Host != ""
+	case "mailto":
+		return u.Opaque != ""
+	default:
+		return false
+	}
+}
+
+// Hyperlink wraps label in an OSC 8 terminal hyperlink if rawURL is valid and safe.
+// Falls back to sanitized plain-text label if invalid.
+func Hyperlink(rawURL, label string) string {
+	cleanLabel := SanitizeText(label)
+	if !ValidPublicURL(rawURL) {
+		return cleanLabel
+	}
+	return ansi.SetHyperlink(rawURL) + cleanLabel + ansi.ResetHyperlink()
+}
 
 // DisplayWidth returns the terminal cell width of s, ignoring ANSI escape sequences
 // and accounting for wide Unicode graphemes.

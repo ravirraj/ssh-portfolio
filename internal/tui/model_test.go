@@ -94,8 +94,8 @@ func TestProjectsSelectionExpandCollapseAndScrollBounds(t *testing.T) {
 		updated, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 		m = updated.(Model)
 	}
-	if m.scrollOffset < 0 {
-		t.Fatalf("scrollOffset became negative: %d", m.scrollOffset)
+	if m.projectDetailScroll < 0 {
+		t.Fatalf("projectDetailScroll became negative: %d", m.projectDetailScroll)
 	}
 	scrolledView := m.View()
 	if !strings.Contains(scrolledView.Content, "BENCHMARK SCOPE") {
@@ -105,8 +105,8 @@ func TestProjectsSelectionExpandCollapseAndScrollBounds(t *testing.T) {
 		updated, _ = m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
 		m = updated.(Model)
 	}
-	if m.scrollOffset != 0 {
-		t.Fatalf("expected scrollOffset 0 after scrolling back up, got %d", m.scrollOffset)
+	if m.projectDetailScroll != 0 {
+		t.Fatalf("expected projectDetailScroll 0 after scrolling back up, got %d", m.projectDetailScroll)
 	}
 
 	// Esc collapses project detail without leaving FocusContent.
@@ -121,6 +121,114 @@ func TestProjectsSelectionExpandCollapseAndScrollBounds(t *testing.T) {
 	m = updated.(Model)
 	if m.selectedProject != 1 {
 		t.Fatalf("expected selectedProject=1 (InkRush), got %d", m.selectedProject)
+	}
+
+	// Verify all 4 projects expand cleanly with verified details and restore selection on Esc.
+	expectedTitles := []string{"EchoID", "InkRush", "Terminal Chat", "Anatomy"}
+	for idx, title := range expectedTitles {
+		m.selectedProject = idx
+		m.projectExpanded = false
+		u, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = u.(Model)
+		if !m.projectExpanded {
+			t.Fatalf("expected project %s to expand", title)
+		}
+		plain := ansi.Strip(m.View().Content)
+		if !strings.Contains(plain, title) || !strings.Contains(plain, "OVERVIEW") {
+			t.Errorf("project %s detail view incomplete:\n%s", title, plain)
+		}
+		for s := 0; s < 40; s++ {
+			u, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+			m = u.(Model)
+		}
+		scrolled := ansi.Strip(m.View().Content)
+		if !strings.Contains(scrolled, "KEY DECISIONS") && !strings.Contains(scrolled, "REPOSITORY") {
+			t.Errorf("project %s scrolled detail view missing KEY DECISIONS/REPOSITORY:\n%s", title, scrolled)
+		}
+		u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		m = u.(Model)
+		if m.projectExpanded || m.selectedProject != idx {
+			t.Fatalf("Esc did not restore project %d selection", idx)
+		}
+	}
+}
+
+func TestOpenSourcePRExpandCollapseAndIndependentScroll(t *testing.T) {
+	m := loadTestModel(t, 100, 30)
+
+	// Switch to Open Source and focus content.
+	u, _ := m.Update(tea.KeyPressMsg{Code: '3', Text: "3"})
+	m = u.(Model)
+	u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = u.(Model)
+
+	// Select PR #605 (5th PR, index 4, under Oxynote).
+	for i := 0; i < 4; i++ {
+		u, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+		m = u.(Model)
+	}
+	if m.selectedPR != 4 {
+		t.Fatalf("expected selectedPR=4, got %d", m.selectedPR)
+	}
+	savedListScroll := m.scrollOffsets[2]
+
+	// Expand PR #605.
+	u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = u.(Model)
+	if !m.prExpanded {
+		t.Fatal("expected PR detail to expand")
+	}
+	plain := ansi.Strip(m.View().Content)
+	if !strings.Contains(plain, "Oxynote · PR #605") || !strings.Contains(plain, "PROBLEM ADDRESSED") {
+		t.Errorf("expanded PR #605 missing expected detail:\n%s", plain)
+	}
+
+	// Esc restores PR selection and list scroll position.
+	u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m = u.(Model)
+	if m.prExpanded || m.selectedPR != 4 || m.scrollOffsets[2] != savedListScroll {
+		t.Fatalf("Esc did not restore PR list state: expanded=%v pr=%d scroll=%d", m.prExpanded, m.selectedPR, m.scrollOffsets[2])
+	}
+
+	// Independent scroll positions across sections (Resume vs Stack).
+	u, _ = m.Update(tea.KeyPressMsg{Code: '5', Text: "5"})
+	m = u.(Model)
+	u, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m = u.(Model)
+	u, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
+	m = u.(Model)
+	resumeScroll := m.scrollOffsets[4]
+	if resumeScroll == 0 {
+		t.Fatal("expected Resume scroll > 0")
+	}
+
+	u, _ = m.Update(tea.KeyPressMsg{Code: '4', Text: "4"})
+	m = u.(Model)
+	if m.scrollOffsets[3] != 0 || m.scrollOffsets[4] != resumeScroll {
+		t.Fatalf("scroll offsets leaked across sections: stack=%d resume=%d", m.scrollOffsets[3], m.scrollOffsets[4])
+	}
+}
+
+func TestContextualFooterAccuracy(t *testing.T) {
+	m := loadTestModel(t, 100, 30)
+
+	// FocusNav footer
+	if !strings.Contains(ansi.Strip(m.View().Content), "Enter Open") {
+		t.Error("expected 'Enter Open' in nav-focused footer")
+	}
+
+	// Projects detail footer
+	u, _ := m.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
+	m = u.(Model)
+	u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	m = u.(Model)
+	if !strings.Contains(ansi.Strip(m.View().Content), "Enter Detail") {
+		t.Error("expected 'Enter Detail' in projects list footer")
+	}
+	u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = u.(Model)
+	if !strings.Contains(ansi.Strip(m.View().Content), "Esc List") {
+		t.Error("expected 'Esc List' in projects detail footer")
 	}
 }
 
