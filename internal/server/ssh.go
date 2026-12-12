@@ -19,6 +19,7 @@ import (
 	wishbt "charm.land/wish/v2/bubbletea"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/keygen"
+	"github.com/ravirraj/tui-portfolio/internal/arcade"
 	"github.com/ravirraj/tui-portfolio/internal/assistant"
 	"github.com/ravirraj/tui-portfolio/internal/config"
 	"github.com/ravirraj/tui-portfolio/internal/portfolio"
@@ -61,6 +62,7 @@ func New(cfg config.Config, data portfolio.Portfolio, logger *slog.Logger) (*Ser
 		logger: logger,
 	}
 	searchIdx := tui.NewSearchIndex(data)
+	gameLimiter := arcade.NewLimiter(arcade.DefaultMaxActiveGames)
 
 	var assistantClient *assistant.Client
 	if cfg.AssistantEnabled {
@@ -87,7 +89,7 @@ func New(cfg config.Config, data portfolio.Portfolio, logger *slog.Logger) (*Ser
 		hostKeyOpt,
 		wish.WithVersion("SSH-2.0-ravirraj-portfolio"),
 		wish.WithMiddleware(
-			wishbt.MiddlewareWithProgramHandler(s.programHandler(data, searchIdx, assistantClient)),
+			wishbt.MiddlewareWithProgramHandler(s.programHandler(data, searchIdx, assistantClient, gameLimiter)),
 			s.sessionLimitMiddleware(),
 			requirePTYMiddleware(),
 			rejectCommandsMiddleware(),
@@ -181,7 +183,7 @@ func (s *Server) ActiveSessions() int64 {
 	return s.activeSessions.Load()
 }
 
-func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex, assistantClient *assistant.Client) wishbt.ProgramHandler {
+func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex, assistantClient *assistant.Client, gameLimiter *arcade.Limiter) wishbt.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
 		if len(sess.Command()) > 0 {
 			return nil
@@ -190,7 +192,7 @@ func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex, a
 		if !ok {
 			return nil
 		}
-		_ = s.sessionSeq.Add(1)
+		seq := s.sessionSeq.Add(1)
 
 		var assistantSessionID string
 		if assistantClient != nil {
@@ -203,6 +205,9 @@ func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex, a
 			}
 		}
 
+		arcadeGuard := arcade.NewSessionGuard(gameLimiter)
+		context.AfterFunc(sess.Context(), arcadeGuard.Release)
+
 		w, h := clampPTYDimensions(pty.Window.Width, pty.Window.Height)
 		m := tui.NewModelWithIndex(data, idx, tui.SessionInfo{
 			Width:              w,
@@ -210,6 +215,9 @@ func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex, a
 			AssistantClient:    assistantClient,
 			AssistantSessionID: assistantSessionID,
 			SessionCtx:         sess.Context(),
+			ArcadeLimiter:      gameLimiter,
+			ArcadeGuard:        arcadeGuard,
+			ArcadeSeed:         int64(seq) * 7919,
 		})
 
 		opts := wishbt.MakeOptions(sess)

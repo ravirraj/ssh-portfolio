@@ -7,17 +7,18 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/ravirraj/tui-portfolio/internal/arcade"
 	"github.com/ravirraj/tui-portfolio/internal/assistant"
 	"github.com/ravirraj/tui-portfolio/internal/portfolio"
 	"github.com/ravirraj/tui-portfolio/internal/ui"
 )
 
 // Screen identifies the active top-level screen for a session.
-// Kept explicit so an independent arcade screen can be routed in a later phase.
 type Screen int
 
 const (
 	ScreenPortfolio Screen = iota
+	ScreenArcade
 )
 
 // Focus identifies which pane currently owns keyboard navigation.
@@ -38,13 +39,16 @@ const (
 	ModeHelp
 )
 
-// SessionInfo holds per-connection terminal dimensions and optional assistant wiring.
+// SessionInfo holds per-connection terminal dimensions and optional wiring.
 type SessionInfo struct {
 	Width              int
 	Height             int
 	AssistantClient    *assistant.Client
 	AssistantSessionID string
 	SessionCtx         context.Context
+	ArcadeLimiter      *arcade.Limiter
+	ArcadeGuard        *arcade.SessionGuard
+	ArcadeSeed         int64
 }
 
 var sections = []ui.NavSection{
@@ -84,6 +88,10 @@ type Model struct {
 	saved               *savedState
 	cmdLine             cmdLine
 	assistant           assistantState
+	arcade              arcade.Model
+	arcadeGuard         *arcade.SessionGuard
+	arcadeSeed          int64
+	arcadeInitialized   bool
 	helpScroll          int
 	focus               Focus
 	activeSection       int
@@ -127,6 +135,14 @@ func NewModelWithIndex(p portfolio.Portfolio, idx SearchIndex, sess SessionInfo)
 	} else if h > maxTermHeight {
 		h = maxTermHeight
 	}
+	seed := sess.ArcadeSeed
+	if seed == 0 {
+		seed = 1
+	}
+	guard := sess.ArcadeGuard
+	if guard == nil && sess.ArcadeLimiter != nil {
+		guard = arcade.NewSessionGuard(sess.ArcadeLimiter)
+	}
 	return Model{
 		portfolio:    p,
 		searchIndex:  idx,
@@ -139,6 +155,8 @@ func NewModelWithIndex(p portfolio.Portfolio, idx SearchIndex, sess SessionInfo)
 		focus:        FocusNav,
 		width:        w,
 		height:       h,
+		arcadeGuard:  guard,
+		arcadeSeed:   seed,
 		assistant: assistantState{
 			client:     sess.AssistantClient,
 			sessionID:  sess.AssistantSessionID,
@@ -163,7 +181,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Height > 0 {
 			m.height = ui.Clamp(msg.Height, minTermHeight, maxTermHeight)
 		}
+		if m.screen == ScreenArcade {
+			cmd := m.arcade.Resize(m.width, m.height)
+			return m, cmd
+		}
 		m.clampActiveScroll()
+		return m, nil
+
+	case arcade.ExitMsg:
+		m.exitArcade()
 		return m, nil
 
 	case tea.ColorProfileMsg:
@@ -204,8 +230,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			m.assistant.cancelActive()
+			m.exitArcade()
 			m.quitting = true
 			return m, tea.Quit
+		}
+
+		if m.screen == ScreenArcade {
+			var cmd tea.Cmd
+			m.arcade, cmd = m.arcade.Update(msg)
+			return m, cmd
 		}
 
 		switch m.modeState {
@@ -217,6 +250,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateHelp(msg)
 		default:
 			return m.updateNormal(msg)
+		}
+	default:
+		if m.screen == ScreenArcade {
+			var cmd tea.Cmd
+			m.arcade, cmd = m.arcade.Update(msg)
+			return m, cmd
 		}
 	}
 	return m, nil
@@ -346,6 +385,12 @@ func (m Model) updateNormal(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.back()
 		return m, nil
+	default:
+		if m.screen == ScreenArcade {
+			var cmd tea.Cmd
+			m.arcade, cmd = m.arcade.Update(msg)
+			return m, cmd
+		}
 	}
 	return m, nil
 }
@@ -383,6 +428,12 @@ func (m Model) updateHelp(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.helpScroll = 1 << 20
 		m.clampActiveScroll()
 		return m, nil
+	default:
+		if m.screen == ScreenArcade {
+			var cmd tea.Cmd
+			m.arcade, cmd = m.arcade.Update(msg)
+			return m, cmd
+		}
 	}
 	return m, nil
 }
@@ -513,8 +564,19 @@ func (m Model) updateCommand(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (m Model) executeCommand(cmd Command) (tea.Model, tea.Cmd) {
 	switch cmd.ID {
 	case CmdQuit:
+		m.assistant.cancelActive()
+		m.exitArcade()
 		m.quitting = true
 		return m, tea.Quit
+	case CmdSpace:
+		if m.arcadeGuard != nil && !m.arcadeGuard.Acquire() {
+			m.cmdLine.errMsg = "Arcade busy (3/3 active)"
+			return m, nil
+		}
+		m.assistant.cancelActive()
+		m.dismissToNormal(false)
+		m.enterArcade()
+		return m, nil
 	case CmdHelp:
 		m.dismissToNormal(false)
 		m.enterMode(ModeHelp)
@@ -1145,10 +1207,39 @@ func (m Model) bottomBar(innerW int, scrollInfo string) string {
 	}
 }
 
+func (m *Model) enterArcade() {
+	if !m.arcadeInitialized {
+		m.arcade = arcade.NewModel(m.arcadeSeed, m.width, m.height, arcade.DefaultFPS)
+		m.arcade.ASCIIFallback = m.colorProfile <= colorprofile.ASCII
+		m.arcadeInitialized = true
+	} else {
+		m.arcade.Engine.Reset(false)
+		_ = m.arcade.Resize(m.width, m.height)
+	}
+	m.screen = ScreenArcade
+}
+
+func (m *Model) exitArcade() {
+	if m.arcadeInitialized {
+		m.arcade.Stop()
+	}
+	if m.arcadeGuard != nil {
+		m.arcadeGuard.Release()
+	}
+	m.screen = ScreenPortfolio
+}
+
 // View implements tea.Model.
 func (m Model) View() tea.View {
 	if m.quitting {
 		return tea.NewView("")
+	}
+
+	if m.screen == ScreenArcade {
+		v := tea.NewView(m.arcade.View(m.theme))
+		v.AltScreen = true
+		v.WindowTitle = "ASTEROID FIELD — ravirraj."
+		return v
 	}
 
 	padLeft, innerW := m.workspaceBounds()

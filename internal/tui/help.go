@@ -80,5 +80,8 @@ func (m Model) renderHelp(width int) []string {
 		}
 	}
 
+	lines = append(lines, "")
+	lines = append(lines, ui.Truncate(m.theme.MutedText.Render("Not everything in this terminal is down to earth."), width))
+
 	return lines
 }

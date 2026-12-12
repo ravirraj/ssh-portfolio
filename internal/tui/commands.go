@@ -18,6 +18,7 @@ const (
 	CmdAsk
 	CmdHelp
 	CmdQuit
+	CmdSpace
 )
 
 // Command describes a registered internal command.
@@ -26,6 +27,7 @@ type Command struct {
 	Name        string
 	Aliases     []string
 	Description string
+	Hidden      bool
 }
 
 // CommandRegistry holds all allowed internal application commands.
@@ -46,17 +48,22 @@ func NewCommandRegistry() CommandRegistry {
 			{ID: CmdAsk, Name: "ask", Description: "Ask AI about Raviraj's work"},
 			{ID: CmdHelp, Name: "help", Aliases: []string{"h"}, Description: "Open keyboard shortcuts help"},
 			{ID: CmdQuit, Name: "quit", Aliases: []string{"q"}, Description: "Gracefully disconnect"},
+			{ID: CmdSpace, Name: "space", Description: "Launch hidden arcade", Hidden: true},
 		},
 	}
 }
 
-// Suggestions returns matching commands ordered deterministically for rawInput.
-// Empty input returns all registered commands.
+// Suggestions returns matching public commands ordered deterministically for rawInput.
+// Hidden commands are never exposed in autocomplete.
 func (r CommandRegistry) Suggestions(rawInput string) []Command {
 	q := strings.TrimSpace(strings.ToLower(rawInput))
 	if q == "" {
-		out := make([]Command, len(r.commands))
-		copy(out, r.commands)
+		out := make([]Command, 0, len(r.commands))
+		for _, c := range r.commands {
+			if !c.Hidden {
+				out = append(out, c)
+			}
+		}
 		return out
 	}
 
@@ -67,6 +74,9 @@ func (r CommandRegistry) Suggestions(rawInput string) []Command {
 	}
 	var matches []scored
 	for i, c := range r.commands {
+		if c.Hidden {
+			continue
+		}
 		score := 0
 		if c.Name == q {
 			score = 1000
