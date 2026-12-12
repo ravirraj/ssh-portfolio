@@ -13,6 +13,7 @@ func TestLoadFromEnvDefaultsAndValidation(t *testing.T) {
 	t.Setenv("SSH_HOST_KEY_PATH", "")
 	t.Setenv("SSH_DEV_EPHEMERAL_HOST_KEY", "")
 	t.Setenv("SSH_MAX_CONNECTIONS", "")
+	t.Setenv("SSH_MAX_SESSIONS", "")
 	t.Setenv("SSH_IDLE_TIMEOUT", "")
 	t.Setenv("SSH_MAX_SESSION_DURATION", "")
 	t.Setenv("SSH_HANDSHAKE_TIMEOUT", "")
@@ -36,6 +37,9 @@ func TestLoadFromEnvDefaultsAndValidation(t *testing.T) {
 	if cfg.MaxConnections != DefaultMaxConnections {
 		t.Errorf("got max connections %d, want %d", cfg.MaxConnections, DefaultMaxConnections)
 	}
+	if cfg.MaxSessions != DefaultMaxSessions {
+		t.Errorf("got max sessions %d, want %d", cfg.MaxSessions, DefaultMaxSessions)
+	}
 	if cfg.IdleTimeout != DefaultIdleTimeout {
 		t.Errorf("got idle timeout %s, want %s", cfg.IdleTimeout, DefaultIdleTimeout)
 	}
@@ -50,6 +54,7 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 	t.Setenv("SSH_HOST_KEY_PATH", "/tmp/host_key")
 	t.Setenv("SSH_DEV_EPHEMERAL_HOST_KEY", "")
 	t.Setenv("SSH_MAX_CONNECTIONS", "12")
+	t.Setenv("SSH_MAX_SESSIONS", "8")
 	t.Setenv("SSH_IDLE_TIMEOUT", "2m")
 	t.Setenv("SSH_MAX_SESSION_DURATION", "10m")
 	t.Setenv("SSH_HANDSHAKE_TIMEOUT", "5s")
@@ -63,6 +68,9 @@ func TestLoadFromEnvOverrides(t *testing.T) {
 	}
 	if cfg.MaxConnections != 12 {
 		t.Errorf("got max connections %d, want 12", cfg.MaxConnections)
+	}
+	if cfg.MaxSessions != 8 {
+		t.Errorf("got max sessions %d, want 8", cfg.MaxSessions)
 	}
 	if cfg.IdleTimeout != 2*time.Minute {
 		t.Errorf("got idle timeout %s, want 2m", cfg.IdleTimeout)
@@ -82,31 +90,47 @@ func TestConfigValidateRejectsInvalidValues(t *testing.T) {
 	}{
 		{
 			name: "invalid port 0",
-			cfg:  Config{Host: "127.0.0.1", Port: 0, DevEphemeralKey: true, MaxConnections: 1, HandshakeTimeout: time.Second},
+			cfg:  Config{Host: "127.0.0.1", Port: 0, DevEphemeralKey: true, MaxConnections: 1, MaxSessions: 1, HandshakeTimeout: time.Second},
 		},
 		{
 			name: "invalid port > 65535",
-			cfg:  Config{Host: "127.0.0.1", Port: 70000, DevEphemeralKey: true, MaxConnections: 1, HandshakeTimeout: time.Second},
+			cfg:  Config{Host: "127.0.0.1", Port: 70000, DevEphemeralKey: true, MaxConnections: 1, MaxSessions: 1, HandshakeTimeout: time.Second},
 		},
 		{
 			name: "empty host",
-			cfg:  Config{Host: "", Port: 2222, DevEphemeralKey: true, MaxConnections: 1, HandshakeTimeout: time.Second},
+			cfg:  Config{Host: "", Port: 2222, DevEphemeralKey: true, MaxConnections: 1, MaxSessions: 1, HandshakeTimeout: time.Second},
 		},
 		{
 			name: "max connections < 1",
-			cfg:  Config{Host: "127.0.0.1", Port: 2222, DevEphemeralKey: true, MaxConnections: 0, HandshakeTimeout: time.Second},
+			cfg:  Config{Host: "127.0.0.1", Port: 2222, DevEphemeralKey: true, MaxConnections: 0, MaxSessions: 1, HandshakeTimeout: time.Second},
+		},
+		{
+			name: "max connections > 1000",
+			cfg:  Config{Host: "127.0.0.1", Port: 2222, DevEphemeralKey: true, MaxConnections: 1001, MaxSessions: 1, HandshakeTimeout: time.Second},
+		},
+		{
+			name: "max sessions < 1",
+			cfg:  Config{Host: "127.0.0.1", Port: 2222, DevEphemeralKey: true, MaxConnections: 1, MaxSessions: 0, HandshakeTimeout: time.Second},
+		},
+		{
+			name: "max sessions > 1000",
+			cfg:  Config{Host: "127.0.0.1", Port: 2222, DevEphemeralKey: true, MaxConnections: 1, MaxSessions: 1001, HandshakeTimeout: time.Second},
 		},
 		{
 			name: "negative idle timeout",
-			cfg:  Config{Host: "127.0.0.1", Port: 2222, DevEphemeralKey: true, MaxConnections: 1, IdleTimeout: -time.Second, HandshakeTimeout: time.Second},
+			cfg:  Config{Host: "127.0.0.1", Port: 2222, DevEphemeralKey: true, MaxConnections: 1, MaxSessions: 1, IdleTimeout: -time.Second, HandshakeTimeout: time.Second},
+		},
+		{
+			name: "handshake timeout > 60s",
+			cfg:  Config{Host: "127.0.0.1", Port: 2222, DevEphemeralKey: true, MaxConnections: 1, MaxSessions: 1, HandshakeTimeout: 61 * time.Second},
 		},
 		{
 			name: "both pem and path",
-			cfg:  Config{Host: "127.0.0.1", Port: 2222, HostKeyPEM: "pem", HostKeyPath: "/path", MaxConnections: 1, HandshakeTimeout: time.Second},
+			cfg:  Config{Host: "127.0.0.1", Port: 2222, HostKeyPEM: "pem", HostKeyPath: "/path", MaxConnections: 1, MaxSessions: 1, HandshakeTimeout: time.Second},
 		},
 		{
 			name: "persistent and ephemeral together",
-			cfg:  Config{Host: "127.0.0.1", Port: 2222, HostKeyPath: "/path", DevEphemeralKey: true, MaxConnections: 1, HandshakeTimeout: time.Second},
+			cfg:  Config{Host: "127.0.0.1", Port: 2222, HostKeyPath: "/path", DevEphemeralKey: true, MaxConnections: 1, MaxSessions: 1, HandshakeTimeout: time.Second},
 		},
 	}
 

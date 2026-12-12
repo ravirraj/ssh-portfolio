@@ -13,10 +13,15 @@ import (
 const (
 	DefaultHost               = "0.0.0.0"
 	DefaultPort               = 2222
-	DefaultMaxConnections     = 64
+	DefaultMaxConnections     = 10
+	DefaultMaxSessions        = 10
 	DefaultIdleTimeout        = 5 * time.Minute
 	DefaultMaxSessionDuration = 30 * time.Minute
 	DefaultHandshakeTimeout   = 10 * time.Second
+
+	maxAllowedConnections   = 1000
+	maxAllowedSessions      = 1000
+	maxAllowedHandshakeTime = 60 * time.Second
 )
 
 // Config holds runtime configuration for the SSH portfolio server.
@@ -27,6 +32,7 @@ type Config struct {
 	HostKeyPath        string
 	DevEphemeralKey    bool
 	MaxConnections     int
+	MaxSessions        int
 	IdleTimeout        time.Duration
 	MaxSessionDuration time.Duration
 	HandshakeTimeout   time.Duration
@@ -43,6 +49,7 @@ func LoadFromEnv() (Config, error) {
 		Host:               DefaultHost,
 		Port:               DefaultPort,
 		MaxConnections:     DefaultMaxConnections,
+		MaxSessions:        DefaultMaxSessions,
 		IdleTimeout:        DefaultIdleTimeout,
 		MaxSessionDuration: DefaultMaxSessionDuration,
 		HandshakeTimeout:   DefaultHandshakeTimeout,
@@ -81,6 +88,14 @@ func LoadFromEnv() (Config, error) {
 			return Config{}, fmt.Errorf("invalid SSH_MAX_CONNECTIONS %q: %w", v, err)
 		}
 		cfg.MaxConnections = n
+	}
+
+	if v := strings.TrimSpace(os.Getenv("SSH_MAX_SESSIONS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid SSH_MAX_SESSIONS %q: %w", v, err)
+		}
+		cfg.MaxSessions = n
 	}
 
 	if v := strings.TrimSpace(os.Getenv("SSH_IDLE_TIMEOUT")); v != "" {
@@ -123,8 +138,11 @@ func (c Config) Validate() error {
 	if c.Port < 1 || c.Port > 65535 {
 		errs = append(errs, fmt.Errorf("port must be between 1 and 65535, got %d", c.Port))
 	}
-	if c.MaxConnections < 1 {
-		errs = append(errs, fmt.Errorf("max connections must be >= 1, got %d", c.MaxConnections))
+	if c.MaxConnections < 1 || c.MaxConnections > maxAllowedConnections {
+		errs = append(errs, fmt.Errorf("max connections must be between 1 and %d, got %d", maxAllowedConnections, c.MaxConnections))
+	}
+	if c.MaxSessions < 1 || c.MaxSessions > maxAllowedSessions {
+		errs = append(errs, fmt.Errorf("max sessions must be between 1 and %d, got %d", maxAllowedSessions, c.MaxSessions))
 	}
 	if c.IdleTimeout < 0 {
 		errs = append(errs, fmt.Errorf("idle timeout must be >= 0, got %s", c.IdleTimeout))
@@ -132,8 +150,8 @@ func (c Config) Validate() error {
 	if c.MaxSessionDuration < 0 {
 		errs = append(errs, fmt.Errorf("max session duration must be >= 0, got %s", c.MaxSessionDuration))
 	}
-	if c.HandshakeTimeout <= 0 {
-		errs = append(errs, fmt.Errorf("handshake timeout must be > 0, got %s", c.HandshakeTimeout))
+	if c.HandshakeTimeout <= 0 || c.HandshakeTimeout > maxAllowedHandshakeTime {
+		errs = append(errs, fmt.Errorf("handshake timeout must be > 0 and <= %s, got %s", maxAllowedHandshakeTime, c.HandshakeTimeout))
 	}
 
 	hasPersistentKey := c.HostKeyPEM != "" || c.HostKeyPath != ""

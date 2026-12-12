@@ -16,17 +16,21 @@ import (
 )
 
 func startTestServer(t *testing.T, maxConns int) (*Server, string, context.CancelFunc) {
-	t.Helper()
-
-	cfg := config.Config{
+	return startTestServerWithConfig(t, config.Config{
 		Host:               "127.0.0.1",
 		Port:               2222,
 		DevEphemeralKey:    true,
 		MaxConnections:     maxConns,
+		MaxSessions:        maxConns,
 		IdleTimeout:        30 * time.Second,
 		MaxSessionDuration: 1 * time.Minute,
 		HandshakeTimeout:   5 * time.Second,
-	}
+	})
+}
+
+func startTestServerWithConfig(t *testing.T, cfg config.Config) (*Server, string, context.CancelFunc) {
+	t.Helper()
+
 	data, err := portfolio.Load()
 	if err != nil {
 		t.Fatalf("portfolio.Load(): %v", err)
@@ -286,4 +290,215 @@ func TestLFSafeWriter(t *testing.T) {
 	if buf.String() != want {
 		t.Fatalf("got %q, want %q", buf.String(), want)
 	}
+}
+
+func waitForCountersZero(t *testing.T, srv *Server) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if srv.ActiveConnections() == 0 && srv.ActiveSessions() == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("counters did not return to 0: conns=%d sessions=%d", srv.ActiveConnections(), srv.ActiveSessions())
+}
+
+func TestInvalidHostKeyRejected(t *testing.T) {
+	data, err := portfolio.Load()
+	if err != nil {
+		t.Fatalf("portfolio.Load(): %v", err)
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	_, err = New(config.Config{
+		Host:             "127.0.0.1",
+		Port:             2222,
+		HostKeyPEM:       "not-a-valid-pem",
+		MaxConnections:   2,
+		MaxSessions:      2,
+		HandshakeTimeout: time.Second,
+	}, data, logger)
+	if err == nil {
+		t.Fatal("expected error for malformed HostKeyPEM")
+	}
+
+	_, err = New(config.Config{
+		Host:             "127.0.0.1",
+		Port:             2222,
+		HostKeyPath:      "/nonexistent/path/to/host_key",
+		MaxConnections:   2,
+		MaxSessions:      2,
+		HandshakeTimeout: time.Second,
+	}, data, logger)
+	if err == nil {
+		t.Fatal("expected error for missing HostKeyPath")
+	}
+}
+
+func TestNonInteractivePTYRejectionAndOversizedDimensions(t *testing.T) {
+	srv, addr, _ := startTestServer(t, 4)
+	client := dialSSH(t, addr)
+	defer client.Close()
+
+	// 1. Reject Shell without PTY.
+	noPTY, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession(): %v", err)
+	}
+	var stderr bytes.Buffer
+	noPTY.Stderr = &stderr
+	if err := noPTY.Shell(); err == nil {
+		_ = noPTY.Wait()
+	} else {
+		_ = noPTY.Wait()
+	}
+	_ = noPTY.Close()
+	if !strings.Contains(stderr.String(), "Interactive terminal (PTY) required") {
+		t.Errorf("expected PTY required message, got %q", stderr.String())
+	}
+
+	// 2. Oversized PTY dimensions & rapid resizes do not panic or leak.
+	bigSess, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession() big: %v", err)
+	}
+	if err := bigSess.RequestPty("xterm-256color\x1b[31m", 50000, 50000, gossh.TerminalModes{}); err != nil {
+		t.Fatalf("RequestPty(): %v", err)
+	}
+	stdout, _ := bigSess.StdoutPipe()
+	stdin, _ := bigSess.StdinPipe()
+	if err := bigSess.Shell(); err != nil {
+		t.Fatalf("Shell(): %v", err)
+	}
+	_ = readUntilContains(t, stdout, "Raviraj Patil", 3*time.Second)
+
+	for _, sz := range [][2]int{{10000, 10000}, {40, 15}, {120, 40}} {
+		_ = bigSess.WindowChange(sz[1], sz[0])
+	}
+	_, _ = stdin.Write([]byte{0x03})
+	_ = bigSess.Wait()
+	_ = bigSess.Close()
+	_ = client.Close()
+
+	waitForCountersZero(t, srv)
+}
+
+func TestMaxConnectionsAndMaxSessionsAndMultiChannel(t *testing.T) {
+	srv, addr, _ := startTestServerWithConfig(t, config.Config{
+		Host:               "127.0.0.1",
+		Port:               2222,
+		DevEphemeralKey:    true,
+		MaxConnections:     2,
+		MaxSessions:        2,
+		IdleTimeout:        10 * time.Second,
+		MaxSessionDuration: 30 * time.Second,
+		HandshakeTimeout:   2 * time.Second,
+	})
+
+	// Single TCP connection opening 3 concurrent session channels -> 3rd must be rejected by MaxSessions=2.
+	c1 := dialSSH(t, addr)
+	openInteractive := func(c *gossh.Client) (*gossh.Session, io.WriteCloser, io.Reader) {
+		s, err := c.NewSession()
+		if err != nil {
+			t.Fatalf("NewSession(): %v", err)
+		}
+		if err := s.RequestPty("xterm-256color", 24, 80, gossh.TerminalModes{}); err != nil {
+			t.Fatalf("RequestPty(): %v", err)
+		}
+		out, _ := s.StdoutPipe()
+		in, _ := s.StdinPipe()
+		if err := s.Shell(); err != nil {
+			t.Fatalf("Shell(): %v", err)
+		}
+		return s, in, out
+	}
+
+	s1, in1, out1 := openInteractive(c1)
+	_ = readUntilContains(t, out1, "Raviraj Patil", 3*time.Second)
+	s2, in2, out2 := openInteractive(c1)
+	_ = readUntilContains(t, out2, "Raviraj Patil", 3*time.Second)
+
+	if srv.ActiveSessions() != 2 {
+		t.Fatalf("expected 2 active sessions, got %d", srv.ActiveSessions())
+	}
+
+	// 3rd channel on same TCP connection exceeds MaxSessions=2.
+	s3, err := c1.NewSession()
+	if err == nil {
+		_ = s3.RequestPty("xterm-256color", 24, 80, gossh.TerminalModes{})
+		var errBuf bytes.Buffer
+		s3.Stderr = &errBuf
+		_ = s3.Shell()
+		_ = s3.Wait()
+		_ = s3.Close()
+		if !strings.Contains(errBuf.String(), "at session capacity") {
+			t.Errorf("expected session capacity rejection, got %q", errBuf.String())
+		}
+	}
+
+	// Close c1 unexpectedly without 'q' and verify cleanup.
+	_, _ = in1.Write([]byte{0x03})
+	_, _ = in2.Write([]byte{0x03})
+	_ = s1.Wait()
+	_ = s2.Wait()
+	_ = c1.Close()
+
+	waitForCountersZero(t, srv)
+}
+
+func TestStalledHandshakeIdleAndMaxDurationTimeouts(t *testing.T) {
+	srv, addr, _ := startTestServerWithConfig(t, config.Config{
+		Host:               "127.0.0.1",
+		Port:               2222,
+		DevEphemeralKey:    true,
+		MaxConnections:     4,
+		MaxSessions:        4,
+		IdleTimeout:        180 * time.Millisecond,
+		MaxSessionDuration: 350 * time.Millisecond,
+		HandshakeTimeout:   200 * time.Millisecond,
+	})
+
+	// 1. Stalled TCP handshake must be closed after HandshakeTimeout.
+	rawConn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatalf("net.Dial(): %v", err)
+	}
+	_ = rawConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	buf := make([]byte, 64)
+	for {
+		if _, err := rawConn.Read(buf); err != nil {
+			break
+		}
+	}
+	_ = rawConn.Close()
+	waitForCountersZero(t, srv)
+
+	// 2. Idle timeout closes inactive session and cleans up counters.
+	cIdle := dialSSH(t, addr)
+	sIdle, _ := cIdle.NewSession()
+	_ = sIdle.RequestPty("xterm-256color", 24, 80, gossh.TerminalModes{})
+	outIdle, _ := sIdle.StdoutPipe()
+	_ = sIdle.Shell()
+	_ = readUntilContains(t, outIdle, "Raviraj Patil", 2*time.Second)
+	_ = sIdle.Wait()
+	_ = sIdle.Close()
+	_ = cIdle.Close()
+	waitForCountersZero(t, srv)
+
+	// 3. Repeated connect/disconnect cycles (5x) leave zero leaked connections/sessions.
+	for i := 0; i < 5; i++ {
+		c := dialSSH(t, addr)
+		s, _ := c.NewSession()
+		_ = s.RequestPty("xterm-256color", 24, 80, gossh.TerminalModes{})
+		out, _ := s.StdoutPipe()
+		in, _ := s.StdinPipe()
+		_ = s.Shell()
+		_ = readUntilContains(t, out, "Raviraj Patil", 2*time.Second)
+		_, _ = in.Write([]byte{'q'})
+		_ = s.Wait()
+		_ = s.Close()
+		_ = c.Close()
+	}
+	waitForCountersZero(t, srv)
 }

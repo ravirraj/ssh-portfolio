@@ -8,29 +8,39 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"runtime"
+	"strings"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/ssh"
 	"charm.land/wish/v2"
-	"charm.land/wish/v2/activeterm"
 	wishbt "charm.land/wish/v2/bubbletea"
-	"charm.land/wish/v2/logging"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/keygen"
 	"github.com/ravirraj/tui-portfolio/internal/config"
 	"github.com/ravirraj/tui-portfolio/internal/portfolio"
 	"github.com/ravirraj/tui-portfolio/internal/tui"
+	"github.com/ravirraj/tui-portfolio/internal/ui"
+	gossh "golang.org/x/crypto/ssh"
 )
 
-// Server wraps the Wish SSH server with connection limiting and lifecycle state.
+const (
+	maxTermWidth  = 400
+	maxTermHeight = 120
+	maxTermName   = 64
+)
+
+// Server wraps the Wish SSH server with connection/session limiting and lifecycle state.
 type Server struct {
-	sshServer  *ssh.Server
-	cfg        config.Config
-	logger     *slog.Logger
-	activeConn atomic.Int64
-	sessionSeq atomic.Uint64
+	sshServer      *ssh.Server
+	cfg            config.Config
+	logger         *slog.Logger
+	fingerprint    string
+	activeConn     atomic.Int64
+	activeSessions atomic.Int64
+	sessionSeq     atomic.Uint64
 }
 
 // New constructs a hardened, read-only Wish SSH server for the portfolio.
@@ -51,10 +61,11 @@ func New(cfg config.Config, data portfolio.Portfolio, logger *slog.Logger) (*Ser
 	}
 	searchIdx := tui.NewSearchIndex(data)
 
-	hostKeyOpt, err := hostKeyOption(cfg, logger)
+	hostKeyOpt, fingerprint, err := resolveHostKey(cfg, logger)
 	if err != nil {
 		return nil, err
 	}
+	s.fingerprint = fingerprint
 
 	opts := []ssh.Option{
 		wish.WithAddress(cfg.Address()),
@@ -62,9 +73,9 @@ func New(cfg config.Config, data portfolio.Portfolio, logger *slog.Logger) (*Ser
 		wish.WithVersion("SSH-2.0-ravirraj-portfolio"),
 		wish.WithMiddleware(
 			wishbt.MiddlewareWithProgramHandler(s.programHandler(data, searchIdx)),
-			activeterm.Middleware(),
+			s.sessionLimitMiddleware(),
+			requirePTYMiddleware(),
 			rejectCommandsMiddleware(),
-			logging.Middleware(),
 		),
 	}
 
@@ -96,6 +107,11 @@ func New(cfg config.Config, data portfolio.Portfolio, logger *slog.Logger) (*Ser
 
 	s.sshServer = sshSrv
 	return s, nil
+}
+
+// HostKeyFingerprint returns the SHA-256 fingerprint of the configured SSH host key.
+func (s *Server) HostKeyFingerprint() string {
+	return s.fingerprint
 }
 
 // Serve listens on cfg.Address() and serves SSH connections until ctx is cancelled or an error occurs.
@@ -145,27 +161,43 @@ func (s *Server) ActiveConnections() int64 {
 	return s.activeConn.Load()
 }
 
+// ActiveSessions returns the number of currently active interactive SSH sessions.
+func (s *Server) ActiveSessions() int64 {
+	return s.activeSessions.Load()
+}
+
 func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex) wishbt.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
+		if len(sess.Command()) > 0 {
+			return nil
+		}
 		pty, _, ok := sess.Pty()
+		if !ok {
+			return nil
+		}
 		_ = s.sessionSeq.Add(1)
 
+		w, h := clampPTYDimensions(pty.Window.Width, pty.Window.Height)
 		m := tui.NewModelWithIndex(data, idx, tui.SessionInfo{
-			Width:  pty.Window.Width,
-			Height: pty.Window.Height,
+			Width:  w,
+			Height: h,
 		})
 
 		opts := wishbt.MakeOptions(sess)
 
-		envs := append([]string(nil), sess.Environ()...)
-		if ok && pty.Term != "" {
-			envs = append(envs, "TERM="+pty.Term)
+		envs := filterClientEnv(sess.Environ())
+		if termName := sanitizeTerm(pty.Term); termName != "" {
+			envs = append(envs, "TERM="+termName)
 		}
 		profile := colorprofile.Env(envs)
 		if profile == colorprofile.NoTTY {
 			profile = colorprofile.ASCII
 		}
-		opts = append(opts, tea.WithColorProfile(profile))
+		opts = append(opts,
+			tea.WithEnvironment(envs),
+			tea.WithWindowSize(w, h),
+			tea.WithColorProfile(profile),
+		)
 
 		// On Windows hosts, Bubble Tea's renderer sets mapNl=false while charm.land/ssh's
 		// EmulatedPty writer translates bare '\n' to "\r\n" (ONLCR). Convert bare '\n'
@@ -177,6 +209,48 @@ func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex) w
 
 		return tea.NewProgram(m, opts...)
 	}
+}
+
+func clampPTYDimensions(w, h int) (int, int) {
+	if w <= 0 {
+		w = 80
+	} else if w > maxTermWidth {
+		w = maxTermWidth
+	}
+	if h <= 0 {
+		h = 24
+	} else if h > maxTermHeight {
+		h = maxTermHeight
+	}
+	return w, h
+}
+
+func sanitizeTerm(term string) string {
+	clean := ui.SanitizeText(strings.TrimSpace(term))
+	if len(clean) > maxTermName {
+		clean = clean[:maxTermName]
+	}
+	return clean
+}
+
+func filterClientEnv(raw []string) []string {
+	allowed := map[string]bool{
+		"COLORTERM":      true,
+		"NO_COLOR":       true,
+		"CLICOLOR":       true,
+		"CLICOLOR_FORCE": true,
+		"LANG":           true,
+		"LC_ALL":         true,
+	}
+	var out []string
+	for _, kv := range raw {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || !allowed[k] {
+			continue
+		}
+		out = append(out, k+"="+ui.SanitizeText(v))
+	}
+	return out
 }
 
 type lfSafeWriter struct {
@@ -220,22 +294,66 @@ func rejectCommandsMiddleware() wish.Middleware {
 	}
 }
 
-func hostKeyOption(cfg config.Config, logger *slog.Logger) (ssh.Option, error) {
-	if cfg.HostKeyPEM != "" {
-		return wish.WithHostKeyPEM([]byte(cfg.HostKeyPEM)), nil
+func requirePTYMiddleware() wish.Middleware {
+	return func(next ssh.Handler) ssh.Handler {
+		return func(sess ssh.Session) {
+			if _, _, ok := sess.Pty(); !ok {
+				_, _ = fmt.Fprintln(sess.Stderr(), "Interactive terminal (PTY) required. Reconnect with ssh -t to open the portfolio.")
+				_ = sess.Exit(1)
+				return
+			}
+			next(sess)
+		}
 	}
-	if cfg.HostKeyPath != "" {
-		return wish.WithHostKeyPath(cfg.HostKeyPath), nil
+}
+
+func (s *Server) sessionLimitMiddleware() wish.Middleware {
+	return func(next ssh.Handler) ssh.Handler {
+		return func(sess ssh.Session) {
+			cur := s.activeSessions.Add(1)
+			if cur > int64(s.cfg.MaxSessions) {
+				s.activeSessions.Add(-1)
+				s.logger.Warn("session limit reached, rejecting session", "limit", s.cfg.MaxSessions)
+				_, _ = fmt.Fprintln(sess.Stderr(), "Server is at session capacity. Please try again shortly.")
+				_ = sess.Exit(1)
+				return
+			}
+			defer s.activeSessions.Add(-1)
+			next(sess)
+		}
 	}
-	if cfg.DevEphemeralKey {
+}
+
+func resolveHostKey(cfg config.Config, logger *slog.Logger) (ssh.Option, string, error) {
+	var pemBytes []byte
+
+	switch {
+	case cfg.HostKeyPEM != "":
+		normalized := strings.ReplaceAll(cfg.HostKeyPEM, `\n`, "\n")
+		pemBytes = []byte(normalized)
+	case cfg.HostKeyPath != "":
+		b, err := os.ReadFile(cfg.HostKeyPath)
+		if err != nil {
+			return nil, "", fmt.Errorf("read SSH host key file: %w", err)
+		}
+		pemBytes = b
+	case cfg.DevEphemeralKey:
 		kp, err := keygen.New("", keygen.WithKeyType(keygen.Ed25519))
 		if err != nil {
-			return nil, fmt.Errorf("generate ephemeral dev host key: %w", err)
+			return nil, "", fmt.Errorf("generate ephemeral dev host key: %w", err)
 		}
 		logger.Warn("using ephemeral in-memory SSH host key (development mode only)")
-		return wish.WithHostKeyPEM(kp.RawPrivateKey()), nil
+		pemBytes = kp.RawPrivateKey()
+	default:
+		return nil, "", errors.New("no SSH host key configured")
 	}
-	return nil, errors.New("no SSH host key configured")
+
+	signer, err := gossh.ParsePrivateKey(pemBytes)
+	if err != nil {
+		return nil, "", errors.New("invalid SSH host private key")
+	}
+
+	return wish.WithHostKeyPEM(pemBytes), gossh.FingerprintSHA256(signer.PublicKey()), nil
 }
 
 type limitedListener struct {
@@ -254,7 +372,7 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 		cur := l.active.Add(1)
 		if cur > l.max {
 			l.active.Add(-1)
-			l.logger.Warn("connection limit reached, rejecting client", "remote", conn.RemoteAddr(), "limit", l.max)
+			l.logger.Warn("connection limit reached, rejecting client", "limit", l.max)
 			_ = conn.Close()
 			continue
 		}

@@ -15,6 +15,7 @@
 # Environment & local SSH keys
 .env
 .env.*
+!.env.example
 *.pem
 *.key
 ssh_host_*

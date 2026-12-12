@@ -38,7 +38,9 @@ func main() {
 
 	logger.Info("starting SSH portfolio server",
 		"address", cfg.Address(),
+		"host_key_fingerprint", srv.HostKeyFingerprint(),
 		"max_connections", cfg.MaxConnections,
+		"max_sessions", cfg.MaxSessions,
 		"idle_timeout", cfg.IdleTimeout,
 		"max_session_duration", cfg.MaxSessionDuration,
 	)

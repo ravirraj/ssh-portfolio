@@ -99,15 +99,26 @@ func NewModel(p portfolio.Portfolio, sess SessionInfo) Model {
 	return NewModelWithIndex(p, NewSearchIndex(p), sess)
 }
 
+const (
+	minTermWidth  = 1
+	maxTermWidth  = 400
+	minTermHeight = 1
+	maxTermHeight = 120
+)
+
 // NewModelWithIndex creates an independent TUI model sharing a prebuilt immutable SearchIndex.
 func NewModelWithIndex(p portfolio.Portfolio, idx SearchIndex, sess SessionInfo) Model {
 	w := sess.Width
 	if w <= 0 {
 		w = 80
+	} else if w > maxTermWidth {
+		w = maxTermWidth
 	}
 	h := sess.Height
 	if h <= 0 {
 		h = 24
+	} else if h > maxTermHeight {
+		h = maxTermHeight
 	}
 	return Model{
 		portfolio:    p,
@@ -134,10 +145,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		if msg.Width > 0 {
-			m.width = msg.Width
+			m.width = ui.Clamp(msg.Width, minTermWidth, maxTermWidth)
 		}
 		if msg.Height > 0 {
-			m.height = msg.Height
+			m.height = ui.Clamp(msg.Height, minTermHeight, maxTermHeight)
 		}
 		m.clampActiveScroll()
 		return m, nil
