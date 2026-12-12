@@ -14,8 +14,16 @@ type cmdLine struct {
 	cursor         int
 	selected       int
 	scroll         int
+	maxRunes       int
 	selectionMoved bool
 	errMsg         string
+}
+
+func (c cmdLine) limit() int {
+	if c.maxRunes > 0 {
+		return c.maxRunes
+	}
+	return maxCmdLineRunes
 }
 
 func (c *cmdLine) reset() {
@@ -34,8 +42,8 @@ func (c cmdLine) text() string {
 func (c *cmdLine) setText(s string) {
 	clean := ui.SanitizeText(s)
 	r := []rune(clean)
-	if len(r) > maxCmdLineRunes {
-		r = r[:maxCmdLineRunes]
+	if lim := c.limit(); len(r) > lim {
+		r = r[:lim]
 	}
 	c.runes = r
 	c.cursor = len(r)
@@ -51,7 +59,7 @@ func (c *cmdLine) insert(s string) {
 		return
 	}
 	add := []rune(clean)
-	avail := maxCmdLineRunes - len(c.runes)
+	avail := c.limit() - len(c.runes)
 	if avail <= 0 {
 		return
 	}
@@ -136,17 +144,6 @@ func (c cmdLine) renderInputLine(t ui.Theme, prefix string, width int, rightMeta
 		return ""
 	}
 
-	var curStyle = t.NavFocused
-	before := string(c.runes[:c.cursor])
-	atCursor := " "
-	after := ""
-	if c.cursor < len(c.runes) {
-		atCursor = string(c.runes[c.cursor : c.cursor+1])
-		after = string(c.runes[c.cursor+1:])
-	}
-
-	left := t.AccentLabel.Render(prefix) + t.Body.Render(before) + curStyle.Render(atCursor) + t.Body.Render(after)
-
 	metaStr := ""
 	if c.errMsg != "" {
 		metaStr = t.RowFocused.Render(" " + c.errMsg + " ")
@@ -154,16 +151,41 @@ func (c cmdLine) renderInputLine(t ui.Theme, prefix string, width int, rightMeta
 		metaStr = t.MutedText.Render(rightMeta)
 	}
 
+	mw := ui.DisplayWidth(metaStr)
+	pw := ui.DisplayWidth(prefix)
+	inputBudget := width - pw
+	if metaStr != "" && mw+pw+6 <= width {
+		inputBudget = width - pw - mw - 2
+	} else {
+		metaStr = ""
+		mw = 0
+	}
+	if inputBudget < 4 {
+		inputBudget = max(1, width-pw)
+	}
+
+	// Horizontal scroll window keeping cursor visible inside inputBudget.
+	winStart := 0
+	if c.cursor >= inputBudget {
+		winStart = c.cursor - inputBudget + 1
+	}
+	winEnd := min(len(c.runes), winStart+inputBudget)
+	curPos := c.cursor - winStart
+	visible := c.runes[winStart:winEnd]
+
+	before := string(visible[:min(curPos, len(visible))])
+	atCursor := " "
+	after := ""
+	if curPos < len(visible) {
+		atCursor = string(visible[curPos : curPos+1])
+		after = string(visible[curPos+1:])
+	}
+
+	left := t.AccentLabel.Render(prefix) + t.Body.Render(before) + t.NavFocused.Render(atCursor) + t.Body.Render(after)
 	if metaStr != "" {
 		lw := ui.DisplayWidth(left)
-		mw := ui.DisplayWidth(metaStr)
 		if lw+2+mw <= width {
 			return ui.PadRight(left+strings.Repeat(" ", width-lw-mw)+metaStr, width)
-		}
-		// On narrow terminals, prioritize error if present, else input.
-		if c.errMsg != "" && mw+4 <= width {
-			avail := width - mw - 2
-			return ui.PadRight(ui.Truncate(left, avail)+"  "+metaStr, width)
 		}
 	}
 

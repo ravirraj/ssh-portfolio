@@ -78,3 +78,15 @@ func TestSafeHyperlinksAndPipelineFallback(t *testing.T) {
 		t.Errorf("expected vertical connector at width 50, got %v", wide)
 	}
 }
+
+func TestSanitizeStreamChunkFragments(t *testing.T) {
+	// CSI and OSC sequences split across chunks must be stripped cleanly while preserving newlines.
+	s1, p1 := SanitizeStreamChunk("", "Hello \x1b")
+	s2, p2 := SanitizeStreamChunk(p1, "[31mworld\x1b]8;;https://evil.com\x07!\nNext")
+	if p2 != "" {
+		t.Fatalf("expected empty pending buffer, got %q", p2)
+	}
+	if s1+s2 != "Hello world!\nNext" {
+		t.Fatalf("got %q, want %q", s1+s2, "Hello world!\nNext")
+	}
+}

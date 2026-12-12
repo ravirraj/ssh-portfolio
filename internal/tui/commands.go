@@ -15,6 +15,7 @@ const (
 	CmdStack
 	CmdResume
 	CmdLinks
+	CmdAsk
 	CmdHelp
 	CmdQuit
 )
@@ -42,6 +43,7 @@ func NewCommandRegistry() CommandRegistry {
 			{ID: CmdStack, Name: "stack", Description: "View technology stack"},
 			{ID: CmdResume, Name: "resume", Description: "View résumé"},
 			{ID: CmdLinks, Name: "links", Description: "View public links"},
+			{ID: CmdAsk, Name: "ask", Description: "Ask AI about Raviraj's work"},
 			{ID: CmdHelp, Name: "help", Aliases: []string{"h"}, Description: "Open keyboard shortcuts help"},
 			{ID: CmdQuit, Name: "quit", Aliases: []string{"q"}, Description: "Gracefully disconnect"},
 		},

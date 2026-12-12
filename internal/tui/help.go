@@ -16,7 +16,7 @@ func (m Model) renderHelp(width int) []string {
 		{
 			Title: "NAVIGATION",
 			Items: []ui.KeyHint{
-				{Key: "1 – 6", Desc: "Switch section directly"},
+				{Key: "1 – 7", Desc: "Switch section directly"},
 				{Key: "Tab / Shift+Tab", Desc: "Switch focus between index and content"},
 				{Key: "↑/↓ or j/k", Desc: "Move selection or scroll"},
 				{Key: "Enter", Desc: "Open section, project, or PR detail"},
@@ -24,11 +24,11 @@ func (m Model) renderHelp(width int) []string {
 			},
 		},
 		{
-			Title: "CONTENT",
+			Title: "CONTENT & AI",
 			Items: []ui.KeyHint{
 				{Key: "Home / End", Desc: "Jump to top or bottom"},
 				{Key: "PgUp / PgDn", Desc: "Scroll by viewport page"},
-				{Key: "j / k", Desc: "Scroll or select depending on context"},
+				{Key: "Ctrl+N / Ctrl+X", Desc: "New Ask AI chat / Cancel active response"},
 			},
 		},
 		{

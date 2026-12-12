@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -18,24 +19,32 @@ const (
 	DefaultIdleTimeout        = 5 * time.Minute
 	DefaultMaxSessionDuration = 30 * time.Minute
 	DefaultHandshakeTimeout   = 10 * time.Second
+	DefaultAssistantAPIURL    = "https://ravirraj.dev/api/assistant/chat"
+	DefaultAssistantTimeout   = 45 * time.Second
 
 	maxAllowedConnections   = 1000
 	maxAllowedSessions      = 1000
 	maxAllowedHandshakeTime = 60 * time.Second
+	maxAllowedAssistantTime = 60 * time.Second
 )
 
 // Config holds runtime configuration for the SSH portfolio server.
 type Config struct {
-	Host               string
-	Port               int
-	HostKeyPEM         string
-	HostKeyPath        string
-	DevEphemeralKey    bool
-	MaxConnections     int
-	MaxSessions        int
-	IdleTimeout        time.Duration
-	MaxSessionDuration time.Duration
-	HandshakeTimeout   time.Duration
+	Host                    string
+	Port                    int
+	HostKeyPEM              string
+	HostKeyPath             string
+	DevEphemeralKey         bool
+	MaxConnections          int
+	MaxSessions             int
+	IdleTimeout             time.Duration
+	MaxSessionDuration      time.Duration
+	HandshakeTimeout        time.Duration
+	AssistantEnabled        bool
+	AssistantAPIURL         string
+	AssistantAPIKey         string
+	AssistantTimeout        time.Duration
+	AssistantAllowLocalhost bool
 }
 
 // Address returns the host:port listen address.
@@ -53,6 +62,8 @@ func LoadFromEnv() (Config, error) {
 		IdleTimeout:        DefaultIdleTimeout,
 		MaxSessionDuration: DefaultMaxSessionDuration,
 		HandshakeTimeout:   DefaultHandshakeTimeout,
+		AssistantAPIURL:    DefaultAssistantAPIURL,
+		AssistantTimeout:   DefaultAssistantTimeout,
 	}
 
 	if v := strings.TrimSpace(os.Getenv("SSH_HOST")); v != "" {
@@ -122,6 +133,32 @@ func LoadFromEnv() (Config, error) {
 		cfg.HandshakeTimeout = d
 	}
 
+	if v := strings.TrimSpace(os.Getenv("SSH_ASSISTANT_ENABLED")); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid SSH_ASSISTANT_ENABLED %q: %w", v, err)
+		}
+		cfg.AssistantEnabled = b
+	}
+	if v := strings.TrimSpace(os.Getenv("SSH_ASSISTANT_API_URL")); v != "" {
+		cfg.AssistantAPIURL = v
+	}
+	cfg.AssistantAPIKey = strings.TrimSpace(os.Getenv("SSH_ASSISTANT_API_KEY"))
+	if v := strings.TrimSpace(os.Getenv("SSH_ASSISTANT_TIMEOUT")); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid SSH_ASSISTANT_TIMEOUT %q: %w", v, err)
+		}
+		cfg.AssistantTimeout = d
+	}
+	if v := strings.TrimSpace(os.Getenv("SSH_ASSISTANT_ALLOW_LOCALHOST")); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("invalid SSH_ASSISTANT_ALLOW_LOCALHOST %q: %w", v, err)
+		}
+		cfg.AssistantAllowLocalhost = b
+	}
+
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -163,6 +200,26 @@ func (c Config) Validate() error {
 	}
 	if hasPersistentKey && c.DevEphemeralKey {
 		errs = append(errs, errors.New("SSH_DEV_EPHEMERAL_HOST_KEY cannot be combined with persistent host key configuration"))
+	}
+
+	if c.AssistantEnabled {
+		if strings.TrimSpace(c.AssistantAPIKey) == "" {
+			errs = append(errs, errors.New("SSH_ASSISTANT_API_KEY is required when SSH_ASSISTANT_ENABLED=true"))
+		}
+		if c.AssistantTimeout <= 0 || c.AssistantTimeout > maxAllowedAssistantTime {
+			errs = append(errs, fmt.Errorf("SSH_ASSISTANT_TIMEOUT must be > 0 and <= %s, got %s", maxAllowedAssistantTime, c.AssistantTimeout))
+		}
+		u, err := url.Parse(strings.TrimSpace(c.AssistantAPIURL))
+		if err != nil || u.Host == "" {
+			errs = append(errs, errors.New("SSH_ASSISTANT_API_URL must be a valid URL"))
+		} else {
+			scheme := strings.ToLower(u.Scheme)
+			host := strings.ToLower(u.Hostname())
+			isLocal := host == "localhost" || host == "127.0.0.1" || host == "::1"
+			if scheme != "https" && !(scheme == "http" && c.AssistantAllowLocalhost && isLocal) {
+				errs = append(errs, errors.New("SSH_ASSISTANT_API_URL must use https:// (or http://localhost with SSH_ASSISTANT_ALLOW_LOCALHOST=true)"))
+			}
+		}
 	}
 
 	return errors.Join(errs...)

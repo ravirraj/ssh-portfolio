@@ -57,6 +57,7 @@ func NewSearchIndex(p portfolio.Portfolio) SearchIndex {
 		{"stack", "tech", "skills", "languages", "tools", "databases"},
 		{"resume", "cv", "education", "experience", "leadership"},
 		{"links", "contact", "email", "github", "linkedin", "website"},
+		{"ask", "ai", "assistant", "chat", "qa", "question"},
 	}
 	sectionDescs := []string{
 		p.Overview.Role,
@@ -65,6 +66,7 @@ func NewSearchIndex(p portfolio.Portfolio) SearchIndex {
 		"Languages, backend, frontend, databases, and tools",
 		p.Resume.Education.Degree,
 		"Website, GitHub, LinkedIn, and Email",
+		"Ask AI questions about Raviraj's portfolio",
 	}
 	for i, sec := range sections {
 		var kw []string

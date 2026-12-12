@@ -19,6 +19,7 @@ import (
 	wishbt "charm.land/wish/v2/bubbletea"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/keygen"
+	"github.com/ravirraj/tui-portfolio/internal/assistant"
 	"github.com/ravirraj/tui-portfolio/internal/config"
 	"github.com/ravirraj/tui-portfolio/internal/portfolio"
 	"github.com/ravirraj/tui-portfolio/internal/tui"
@@ -61,6 +62,20 @@ func New(cfg config.Config, data portfolio.Portfolio, logger *slog.Logger) (*Ser
 	}
 	searchIdx := tui.NewSearchIndex(data)
 
+	var assistantClient *assistant.Client
+	if cfg.AssistantEnabled {
+		c, err := assistant.NewClient(assistant.ClientConfig{
+			APIURL:         cfg.AssistantAPIURL,
+			APIKey:         cfg.AssistantAPIKey,
+			Timeout:        cfg.AssistantTimeout,
+			AllowLocalhost: cfg.AssistantAllowLocalhost,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("create assistant client: %w", err)
+		}
+		assistantClient = c
+	}
+
 	hostKeyOpt, fingerprint, err := resolveHostKey(cfg, logger)
 	if err != nil {
 		return nil, err
@@ -72,7 +87,7 @@ func New(cfg config.Config, data portfolio.Portfolio, logger *slog.Logger) (*Ser
 		hostKeyOpt,
 		wish.WithVersion("SSH-2.0-ravirraj-portfolio"),
 		wish.WithMiddleware(
-			wishbt.MiddlewareWithProgramHandler(s.programHandler(data, searchIdx)),
+			wishbt.MiddlewareWithProgramHandler(s.programHandler(data, searchIdx, assistantClient)),
 			s.sessionLimitMiddleware(),
 			requirePTYMiddleware(),
 			rejectCommandsMiddleware(),
@@ -166,7 +181,7 @@ func (s *Server) ActiveSessions() int64 {
 	return s.activeSessions.Load()
 }
 
-func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex) wishbt.ProgramHandler {
+func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex, assistantClient *assistant.Client) wishbt.ProgramHandler {
 	return func(sess ssh.Session) *tea.Program {
 		if len(sess.Command()) > 0 {
 			return nil
@@ -177,10 +192,24 @@ func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex) w
 		}
 		_ = s.sessionSeq.Add(1)
 
+		var assistantSessionID string
+		if assistantClient != nil {
+			id, err := assistant.GenerateSessionID()
+			if err == nil {
+				assistantSessionID = id
+				context.AfterFunc(sess.Context(), func() {
+					assistantClient.ReleaseSession(id)
+				})
+			}
+		}
+
 		w, h := clampPTYDimensions(pty.Window.Width, pty.Window.Height)
 		m := tui.NewModelWithIndex(data, idx, tui.SessionInfo{
-			Width:  w,
-			Height: h,
+			Width:              w,
+			Height:             h,
+			AssistantClient:    assistantClient,
+			AssistantSessionID: assistantSessionID,
+			SessionCtx:         sess.Context(),
 		})
 
 		opts := wishbt.MakeOptions(sess)

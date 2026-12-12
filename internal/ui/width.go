@@ -18,6 +18,90 @@ func SanitizeText(s string) string {
 	}, s)
 }
 
+// SanitizeStreamChunk strips terminal escape sequences (CSI, OSC, ESC-sequences)
+// and unsafe control characters from untrusted streaming text, preserving '\n' and '\t'
+// even when an escape sequence is fragmented across chunks.
+func SanitizeStreamChunk(pending, chunk string) (string, string) {
+	input := pending + chunk
+	var out strings.Builder
+	i := 0
+	for i < len(input) {
+		b := input[i]
+		if b == 0x1b {
+			if i+1 >= len(input) {
+				return out.String(), input[i:]
+			}
+			next := input[i+1]
+			switch next {
+			case '[': // CSI sequence: ESC [ ... final byte 0x40..0x7E
+				j := i + 2
+				for j < len(input) && (input[j] < 0x40 || input[j] > 0x7e) {
+					if j-(i+2) > 64 {
+						break
+					}
+					j++
+				}
+				if j >= len(input) {
+					return out.String(), input[i:]
+				}
+				i = j + 1
+				continue
+			case ']': // OSC sequence: ESC ] ... BEL or ST (ESC \)
+				j := i + 2
+				terminated := false
+				for j < len(input) {
+					if input[j] == 0x07 {
+						j++
+						terminated = true
+						break
+					}
+					if input[j] == 0x1b && j+1 < len(input) && input[j+1] == '\\' {
+						j += 2
+						terminated = true
+						break
+					}
+					if j-(i+2) > 512 {
+						terminated = true
+						break
+					}
+					j++
+				}
+				if !terminated {
+					return out.String(), input[i:]
+				}
+				i = j
+				continue
+			default:
+				i += 2
+				continue
+			}
+		}
+
+		// Strip C0 control chars except \n and \t, and DEL (0x7f)
+		if (b < 0x20 && b != '\n' && b != '\t') || b == 0x7f {
+			i++
+			continue
+		}
+		// Strip C1 8-bit CSI/OSC (0x80..0x9f)
+		if b >= 0x80 && b <= 0x9f && i+1 < len(input) && (input[i] == 0xc2) {
+			i += 2
+			continue
+		}
+
+		r, size := decodeRuneAt(input, i)
+		out.WriteRune(r)
+		i += size
+	}
+	return out.String(), ""
+}
+
+func decodeRuneAt(s string, i int) (rune, int) {
+	for _, r := range s[i:] {
+		return r, len(string(r))
+	}
+	return 0, 1
+}
+
 // ValidPublicURL checks that rawURL is a safe http, https, or mailto URL without control characters.
 func ValidPublicURL(rawURL string) bool {
 	if rawURL == "" || SanitizeText(rawURL) != rawURL {

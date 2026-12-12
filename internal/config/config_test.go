@@ -132,6 +132,14 @@ func TestConfigValidateRejectsInvalidValues(t *testing.T) {
 			name: "persistent and ephemeral together",
 			cfg:  Config{Host: "127.0.0.1", Port: 2222, HostKeyPath: "/path", DevEphemeralKey: true, MaxConnections: 1, MaxSessions: 1, HandshakeTimeout: time.Second},
 		},
+		{
+			name: "assistant enabled without api key",
+			cfg:  Config{Host: "127.0.0.1", Port: 2222, DevEphemeralKey: true, MaxConnections: 1, MaxSessions: 1, HandshakeTimeout: time.Second, AssistantEnabled: true, AssistantAPIURL: DefaultAssistantAPIURL, AssistantTimeout: 45 * time.Second},
+		},
+		{
+			name: "assistant enabled with http non-localhost",
+			cfg:  Config{Host: "127.0.0.1", Port: 2222, DevEphemeralKey: true, MaxConnections: 1, MaxSessions: 1, HandshakeTimeout: time.Second, AssistantEnabled: true, AssistantAPIURL: "http://ravirraj.dev/api/assistant/chat", AssistantAPIKey: "secret-key-123456", AssistantTimeout: 45 * time.Second},
+		},
 	}
 
 	for _, tc := range cases {

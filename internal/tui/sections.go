@@ -42,6 +42,9 @@ func (m Model) renderSectionContentWithSelection(width int) (lines []string, sel
 		bodyStart, bodyEnd = -1, -1
 	case 5:
 		body, bodyStart, bodyEnd = m.renderLinks(width)
+	case 6:
+		body = m.renderAssistant(width)
+		bodyStart, bodyEnd = -1, -1
 	}
 
 	if bodyStart >= 0 {

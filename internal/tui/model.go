@@ -1,11 +1,13 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/ravirraj/tui-portfolio/internal/assistant"
 	"github.com/ravirraj/tui-portfolio/internal/portfolio"
 	"github.com/ravirraj/tui-portfolio/internal/ui"
 )
@@ -36,10 +38,13 @@ const (
 	ModeHelp
 )
 
-// SessionInfo holds per-connection terminal dimensions passed into a session's TUI model.
+// SessionInfo holds per-connection terminal dimensions and optional assistant wiring.
 type SessionInfo struct {
-	Width  int
-	Height int
+	Width              int
+	Height             int
+	AssistantClient    *assistant.Client
+	AssistantSessionID string
+	SessionCtx         context.Context
 }
 
 var sections = []ui.NavSection{
@@ -49,12 +54,13 @@ var sections = []ui.NavSection{
 	{Number: "04", Label: "Stack"},
 	{Number: "05", Label: "Resume"},
 	{Number: "06", Label: "Links"},
+	{Number: "07", Label: "Ask AI"},
 }
 
 type savedState struct {
 	focus               Focus
 	activeSection       int
-	scrollOffsets       [6]int
+	scrollOffsets       [7]int
 	overviewShortcut    int
 	selectedProject     int
 	projectExpanded     bool
@@ -77,10 +83,11 @@ type Model struct {
 	modeState           InteractionMode
 	saved               *savedState
 	cmdLine             cmdLine
+	assistant           assistantState
 	helpScroll          int
 	focus               Focus
 	activeSection       int
-	scrollOffsets       [6]int
+	scrollOffsets       [7]int
 	overviewShortcut    int
 	selectedProject     int
 	projectExpanded     bool
@@ -132,6 +139,12 @@ func NewModelWithIndex(p portfolio.Portfolio, idx SearchIndex, sess SessionInfo)
 		focus:        FocusNav,
 		width:        w,
 		height:       h,
+		assistant: assistantState{
+			client:     sess.AssistantClient,
+			sessionID:  sess.AssistantSessionID,
+			sessionCtx: sess.SessionCtx,
+			input:      cmdLine{maxRunes: assistant.MaxMessageChars},
+		},
 	}
 }
 
@@ -163,8 +176,34 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.theme = ui.NewTheme(m.isDarkBg, m.colorProfile)
 		return m, nil
 
+	case assistantEventMsg:
+		m.applyAssistantEvent(msg)
+		// Coalesce any already-buffered events in streamCh to avoid per-token renders.
+		for m.assistant.streamCh != nil {
+			select {
+			case nextMsg, ok := <-m.assistant.streamCh:
+				if !ok {
+					m.assistant.streamCh = nil
+				} else if ev, isEv := nextMsg.(assistantEventMsg); isEv {
+					m.applyAssistantEvent(ev)
+					continue
+				} else if done, isDone := nextMsg.(assistantDoneMsg); isDone {
+					m.applyAssistantDone(done)
+					return m, nil
+				}
+			default:
+				return m, waitForAssistantMsg(m.assistant.streamCh)
+			}
+		}
+		return m, nil
+
+	case assistantDoneMsg:
+		m.applyAssistantDone(msg)
+		return m, nil
+
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
+			m.assistant.cancelActive()
 			m.quitting = true
 			return m, tea.Quit
 		}
@@ -241,8 +280,13 @@ func (m *Model) dismissToNormal(restore bool) {
 }
 
 func (m Model) updateNormal(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.activeSection == 6 && m.focus == FocusContent && m.assistant.client != nil {
+		return m.updateAssistantInput(msg)
+	}
+
 	switch msg.String() {
 	case "q":
+		m.assistant.cancelActive()
 		m.quitting = true
 		return m, tea.Quit
 
@@ -266,7 +310,7 @@ func (m Model) updateNormal(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case "1", "2", "3", "4", "5", "6":
+	case "1", "2", "3", "4", "5", "6", "7":
 		idx := int(msg.String()[0] - '1')
 		m.switchSection(idx)
 		return m, nil
@@ -489,6 +533,8 @@ func (m Model) executeCommand(cmd Command) (tea.Model, tea.Cmd) {
 		m.switchSection(4)
 	case CmdLinks:
 		m.switchSection(5)
+	case CmdAsk:
+		m.switchSection(6)
 	}
 	m.focus = FocusContent
 	m.dismissToNormal(false)
@@ -499,8 +545,155 @@ func (m *Model) switchSection(idx int) {
 	if idx < 0 || idx >= len(sections) {
 		return
 	}
+	if m.activeSection == 6 && idx != 6 {
+		m.assistant.cancelActive()
+	}
 	m.activeSection = idx
 	m.clampActiveScroll()
+}
+
+func (m *Model) isAtBottom(sec int) bool {
+	_, contentW, bodyH := m.layoutDimensions()
+	lines := m.renderSectionContent(contentW)
+	maxOffset := max(0, len(lines)-bodyH)
+	return m.scrollOffsets[sec] >= maxOffset
+}
+
+func (m *Model) scrollToBottom(sec int) {
+	_, contentW, bodyH := m.layoutDimensions()
+	lines := m.renderSectionContent(contentW)
+	m.scrollOffsets[sec] = max(0, len(lines)-bodyH)
+}
+
+func (m *Model) applyAssistantEvent(msg assistantEventMsg) {
+	if msg.reqID != m.assistant.reqSeq || len(m.assistant.turns) == 0 {
+		return
+	}
+	wasBottom := m.isAtBottom(6)
+	turn := &m.assistant.turns[len(m.assistant.turns)-1]
+
+	switch msg.event.Type {
+	case "delta":
+		safe, nextPending := ui.SanitizeStreamChunk(turn.pending, msg.event.Delta)
+		turn.pending = nextPending
+		if safe != "" && len(turn.answer) < assistant.MaxAnswerChars {
+			rem := assistant.MaxAnswerChars - len(turn.answer)
+			if len(safe) > rem {
+				safe = safe[:rem]
+			}
+			turn.answer += safe
+		}
+	case "citations":
+		turn.citations = msg.event.Sources
+		if len(msg.event.SuggestedFollowUps) > 0 {
+			turn.followUps = msg.event.SuggestedFollowUps
+		}
+	case "done":
+		if len(msg.event.SuggestedFollowUps) > 0 {
+			turn.followUps = msg.event.SuggestedFollowUps
+		}
+	}
+
+	if wasBottom && m.activeSection == 6 {
+		m.scrollToBottom(6)
+	}
+}
+
+func (m *Model) applyAssistantDone(msg assistantDoneMsg) {
+	if msg.reqID != m.assistant.reqSeq {
+		return
+	}
+	wasBottom := m.isAtBottom(6)
+	m.assistant.streaming = false
+	m.assistant.cancel = nil
+	m.assistant.streamCh = nil
+
+	if len(m.assistant.turns) > 0 {
+		turn := &m.assistant.turns[len(m.assistant.turns)-1]
+		turn.pending = ""
+		if msg.err == nil {
+			turn.completed = true
+		} else {
+			turn.completed = false
+			turn.errText = ui.SanitizeText(msg.err.Error())
+		}
+	}
+	if wasBottom && m.activeSection == 6 {
+		m.scrollToBottom(6)
+	}
+}
+
+func (m Model) updateAssistantInput(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "tab", "shift+tab":
+		m.focus = FocusNav
+		return m, nil
+	case "esc":
+		if m.assistant.streaming {
+			m.assistant.cancelActive()
+			return m, nil
+		}
+		m.focus = FocusNav
+		return m, nil
+	case "ctrl+x":
+		if m.assistant.streaming {
+			m.assistant.cancelActive()
+		}
+		return m, nil
+	case "ctrl+n":
+		m.assistant.clearConversation()
+		m.scrollOffsets[6] = 0
+		return m, nil
+	case "up":
+		if m.scrollOffsets[6] > 0 {
+			m.scrollOffsets[6]--
+		}
+		return m, nil
+	case "down":
+		m.scrollOffsets[6]++
+		m.clampActiveScroll()
+		return m, nil
+	case "pgup":
+		m.pageScroll(-1)
+		return m, nil
+	case "pgdown":
+		m.pageScroll(1)
+		return m, nil
+	case "enter":
+		if m.assistant.streaming {
+			return m, nil
+		}
+		q := strings.TrimSpace(m.assistant.input.text())
+		if q == "" {
+			return m, nil
+		}
+		m.assistant.input.reset()
+		cmd := m.assistant.startRequest(q)
+		m.scrollToBottom(6)
+		return m, cmd
+	}
+
+	switch msg.String() {
+	case "backspace":
+		m.assistant.input.backspace()
+	case "delete":
+		m.assistant.input.deleteChar()
+	case "left":
+		m.assistant.input.moveLeft()
+	case "right":
+		m.assistant.input.moveRight()
+	case "home":
+		m.assistant.input.home()
+	case "end":
+		m.assistant.input.end()
+	case "space":
+		m.assistant.input.insert(" ")
+	default:
+		if txt := msg.Key().Text; txt != "" {
+			m.assistant.input.insert(txt)
+		}
+	}
+	return m, nil
 }
 
 func (m *Model) activate() {
@@ -851,7 +1044,7 @@ func (m Model) footerHints() []ui.KeyHint {
 
 	if m.mode() == layoutMinimal {
 		return []ui.KeyHint{
-			{Key: "1-6", Desc: "Sec"},
+			{Key: "1-7", Desc: "Sec"},
 			{Key: "/", Desc: "Find"},
 			{Key: ":", Desc: "Cmd"},
 			{Key: "q", Desc: "Quit"},
@@ -941,6 +1134,13 @@ func (m Model) bottomBar(innerW int, scrollInfo string) string {
 	case ModeCommand:
 		return m.cmdLine.renderInputLine(m.theme, ":", innerW, "Tab Complete · Esc Cancel")
 	default:
+		if m.activeSection == 6 && m.focus == FocusContent && m.assistant.client != nil {
+			right := "Enter Send · Ctrl+N New · Esc Nav"
+			if m.assistant.streaming {
+				right = "Ctrl+X Cancel · Esc Nav"
+			}
+			return m.assistant.input.renderInputLine(m.theme, "> ", innerW, right)
+		}
 		return ui.RenderFooter(m.theme, m.footerHints(), innerW, scrollInfo)
 	}
 }
