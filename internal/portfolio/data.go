@@ -95,6 +95,29 @@ func Default() Portfolio {
 					"Offline Delivery: Persisted private messages and group room history in SQLite so offline recipients receive queued messages on reconnect.",
 				},
 			},
+			{
+				Slug:     "anatomy",
+				Title:    "Anatomy",
+				Tagline:  "Turns any public TypeScript or JavaScript repository into an interactive dependency map.",
+				Year:     "2026",
+				Role:     "Creator",
+				Category: "Full-Stack",
+				Featured: true,
+				Order:    4,
+				Stack:    []string{"TypeScript", "JavaScript", "Next.js", "Supabase", "Clerk", "Gemini", "Docker"},
+				Metrics: []Metric{
+					{Label: "Scope", Value: "TS / JS"},
+					{Label: "Graph", Value: "Import AST"},
+					{Label: "Setup", Value: "Docker / Cloud"},
+				},
+				RepoURL: "https://github.com/ravirraj/anatomy",
+				Problem: "Codebases often accumulate structure that nobody on the team has read—files importing through three layers of re-exports, utilities that forty files depend on, or unreferenced modules. Anatomy surfaces real import graphs directly from source rather than relying on heuristic guesses.",
+				TechnicalApproach: []string{
+					"Source Import Graph Parsing: Parses TypeScript and JavaScript source from a public GitHub repository URL, folds files into folders, and draws imports as edges.",
+					"Grounded Structural Q&A: Answers architectural questions directly from the parsed import graph without guessing connections between files.",
+					"Flexible Local & Cloud Setup: Supports local Supabase via Docker Compose or hosted Supabase, with Clerk authentication and Gemini integration.",
+				},
+			},
 		},
 		OpenSource: []Contribution{
 			{

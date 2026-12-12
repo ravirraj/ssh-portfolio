@@ -142,11 +142,14 @@ func TestSSHInteractiveSessionAndCtrlCExit(t *testing.T) {
 	}
 
 	out := readUntilContains(t, stdout, "Raviraj Patil", 3*time.Second)
-	if !strings.Contains(out, "Sections: 6") {
-		t.Errorf("expected Sections: 6 in output, got %q", out)
+	if !strings.Contains(out, "01 Overview") {
+		t.Errorf("expected 01 Overview in output, got %q", out)
 	}
-	if !strings.Contains(out, "sess-1") {
-		t.Errorf("expected sess-1 in output, got %q", out)
+	if !strings.Contains(out, "Connected") {
+		t.Errorf("expected Connected status in output, got %q", out)
+	}
+	if strings.Contains(out, "sess-1") || strings.Contains(out, "127.0.0.1") {
+		t.Errorf("visitor UI must not expose session IDs or remote addresses: %q", out)
 	}
 
 	// Send Ctrl+C (0x03) to exit gracefully.
@@ -208,11 +211,16 @@ func TestSSHConcurrentIndependentSessions(t *testing.T) {
 		t.Fatalf("s2.Shell(): %v", err)
 	}
 
-	str1 := readUntilContains(t, out1, "sess-1", 3*time.Second)
-	str2 := readUntilContains(t, out2, "sess-2", 3*time.Second)
+	_ = readUntilContains(t, out1, "01 / OVERVIEW", 3*time.Second)
+	_ = readUntilContains(t, out2, "01 / OVERVIEW", 3*time.Second)
 
-	if strings.Contains(str1, "sess-2") || strings.Contains(str2, "sess-1") {
-		t.Fatalf("session state leaked: str1=%q str2=%q", str1, str2)
+	// Switch session 2 to Projects (key '2') and verify session 1 remains unaffected.
+	if _, err := in2.Write([]byte{'2'}); err != nil {
+		t.Fatalf("in2.Write('2'): %v", err)
+	}
+	str2 := readUntilContains(t, out2, "EchoID", 3*time.Second)
+	if !strings.Contains(str2, "InkRush") {
+		t.Fatalf("expected InkRush in session 2 projects view, got %q", str2)
 	}
 	if got := srv.ActiveConnections(); got != 2 {
 		t.Fatalf("expected 2 active connections, got %d", got)
@@ -260,4 +268,22 @@ func TestSSHRejectsCommandsForwardingAndSubsystems(t *testing.T) {
 		t.Fatal("expected sftp subsystem to be rejected")
 	}
 	_ = subSess.Close()
+}
+
+func TestLFSafeWriter(t *testing.T) {
+	var buf bytes.Buffer
+	w := &lfSafeWriter{w: &buf}
+
+	// Bare LF becomes CSI B; CRLF stays CRLF even when split across writes.
+	if _, err := w.Write([]byte("abc\ndef\r")); err != nil {
+		t.Fatalf("Write 1: %v", err)
+	}
+	if _, err := w.Write([]byte("\nghi")); err != nil {
+		t.Fatalf("Write 2: %v", err)
+	}
+
+	want := "abc\x1b[Bdef\r\nghi"
+	if buf.String() != want {
+		t.Fatalf("got %q, want %q", buf.String(), want)
+	}
 }

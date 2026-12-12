@@ -17,8 +17,11 @@ func TestLoadPortfolio(t *testing.T) {
 	if p.Overview.Name != "Raviraj Patil" {
 		t.Errorf("Overview.Name = %q, want Raviraj Patil", p.Overview.Name)
 	}
-	if len(p.Projects) != 3 {
-		t.Errorf("len(Projects) = %d, want 3", len(p.Projects))
+	if len(p.Projects) != 4 {
+		t.Errorf("len(Projects) = %d, want 4", len(p.Projects))
+	}
+	if p.DocumentedPRCount() != 5 {
+		t.Errorf("DocumentedPRCount() = %d, want 5", p.DocumentedPRCount())
 	}
 	if len(p.OpenSource) != 2 {
 		t.Errorf("len(OpenSource) = %d, want 2", len(p.OpenSource))

@@ -1,11 +1,14 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
+	"runtime"
 	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
@@ -14,6 +17,7 @@ import (
 	"charm.land/wish/v2/activeterm"
 	wishbt "charm.land/wish/v2/bubbletea"
 	"charm.land/wish/v2/logging"
+	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/keygen"
 	"github.com/ravirraj/tui-portfolio/internal/config"
 	"github.com/ravirraj/tui-portfolio/internal/portfolio"
@@ -56,7 +60,7 @@ func New(cfg config.Config, data portfolio.Portfolio, logger *slog.Logger) (*Ser
 		hostKeyOpt,
 		wish.WithVersion("SSH-2.0-ravirraj-portfolio"),
 		wish.WithMiddleware(
-			wishbt.Middleware(s.teaHandler(data)),
+			wishbt.MiddlewareWithProgramHandler(s.programHandler(data)),
 			activeterm.Middleware(),
 			rejectCommandsMiddleware(),
 			logging.Middleware(),
@@ -140,23 +144,66 @@ func (s *Server) ActiveConnections() int64 {
 	return s.activeConn.Load()
 }
 
-func (s *Server) teaHandler(data portfolio.Portfolio) wishbt.Handler {
-	return func(sess ssh.Session) (tea.Model, []tea.ProgramOption) {
-		pty, _, _ := sess.Pty()
-		id := fmt.Sprintf("sess-%d", s.sessionSeq.Add(1))
-		remote := ""
-		if sess.RemoteAddr() != nil {
-			remote = sess.RemoteAddr().String()
-		}
+func (s *Server) programHandler(data portfolio.Portfolio) wishbt.ProgramHandler {
+	return func(sess ssh.Session) *tea.Program {
+		pty, _, ok := sess.Pty()
+		_ = s.sessionSeq.Add(1)
 
 		m := tui.NewModel(data, tui.SessionInfo{
-			SessionID:  id,
-			RemoteAddr: remote,
-			Width:      pty.Window.Width,
-			Height:     pty.Window.Height,
+			Width:  pty.Window.Width,
+			Height: pty.Window.Height,
 		})
-		return m, nil
+
+		opts := wishbt.MakeOptions(sess)
+
+		envs := append([]string(nil), sess.Environ()...)
+		if ok && pty.Term != "" {
+			envs = append(envs, "TERM="+pty.Term)
+		}
+		profile := colorprofile.Env(envs)
+		if profile == colorprofile.NoTTY {
+			profile = colorprofile.ASCII
+		}
+		opts = append(opts, tea.WithColorProfile(profile))
+
+		// On Windows hosts, Bubble Tea's renderer sets mapNl=false while charm.land/ssh's
+		// EmulatedPty writer translates bare '\n' to "\r\n" (ONLCR). Convert bare '\n'
+		// (not preceded by '\r') to CSI B (cursor down 1, preserving column) so cursor
+		// tracking stays in sync with the client terminal.
+		if runtime.GOOS == "windows" && sess.EmulatedPty() {
+			opts = append(opts, tea.WithOutput(&lfSafeWriter{w: sess}))
+		}
+
+		return tea.NewProgram(m, opts...)
 	}
+}
+
+type lfSafeWriter struct {
+	w      io.Writer
+	lastCR bool
+}
+
+func (l *lfSafeWriter) Write(p []byte) (int, error) {
+	if !bytes.ContainsRune(p, '\n') {
+		if len(p) > 0 {
+			l.lastCR = p[len(p)-1] == '\r'
+		}
+		return l.w.Write(p)
+	}
+
+	out := make([]byte, 0, len(p)+16)
+	for _, b := range p {
+		if b == '\n' && !l.lastCR {
+			out = append(out, '\x1b', '[', 'B')
+		} else {
+			out = append(out, b)
+		}
+		l.lastCR = b == '\r'
+	}
+	if _, err := l.w.Write(out); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 func rejectCommandsMiddleware() wish.Middleware {

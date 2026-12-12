@@ -139,12 +139,18 @@ func (p Portfolio) SectionCount() int {
 	return count
 }
 
-// ContentCount returns the total number of portfolio items (projects, PRs, stack items, links).
-func (p Portfolio) ContentCount() int {
-	total := len(p.Projects) + len(p.Links)
+// DocumentedPRCount returns the total number of documented open-source pull requests.
+func (p Portfolio) DocumentedPRCount() int {
+	total := 0
 	for _, c := range p.OpenSource {
 		total += len(c.PRs)
 	}
+	return total
+}
+
+// ContentCount returns the total number of portfolio items (projects, PRs, stack items, links).
+func (p Portfolio) ContentCount() int {
+	total := len(p.Projects) + len(p.Links) + p.DocumentedPRCount()
 	for _, g := range p.Stack {
 		total += len(g.Items)
 	}
