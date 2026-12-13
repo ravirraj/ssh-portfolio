@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 290" width="860" height="290" role="img" aria-label="SSH portfolio architecture diagram">
+  <style>
+    .bg { fill: #161616; }
+    .card { fill: #1C1C1B; stroke: #303030; stroke-width: 1; }
+    .card-accent { fill: #1C1C1B; stroke: #4B6B40; stroke-width: 1; }
+    .outer { fill: none; stroke: #303030; stroke-width: 1; }
+    .line { stroke: #52524E; stroke-width: 1.25; fill: none; }
+    .line-accent { stroke: #A6B99A; stroke-width: 1.25; fill: none; stroke-dasharray: 4 3; }
+    .mono { font-family: ui-monospace, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace; }
+    .primary { fill: #E1DFD5; }
+    .secondary { fill: #999999; }
+    .muted { fill: #777777; }
+    .accent { fill: #A6B99A; }
+  </style>
+
+  <rect class="bg" x="0.5" y="0.5" width="859" height="289" rx="8" />
+  <rect class="outer" x="0.5" y="0.5" width="859" height="289" rx="8" />
+
+  <!-- Column 1: SSH Client -->
+  <rect class="card" x="24" y="102" width="150" height="84" rx="6" />
+  <text class="mono primary" x="99" y="132" font-size="13" font-weight="700" text-anchor="middle">SSH Client</text>
+  <text class="mono muted" x="99" y="152" font-size="11" text-anchor="middle">ssh -p 29675</text>
+  <text class="mono muted" x="99" y="168" font-size="11" text-anchor="middle">PTY required</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line class="line" x1="174" y1="144" x2="210" y2="144" />
+  <polygon points="210,144 203,140 203,148" fill="#52524E" />
+
+  <!-- Column 2: Wish SSH Server -->
+  <rect class="card" x="212" y="52" width="212" height="184" rx="6" />
+  <text class="mono primary" x="230" y="78" font-size="13" font-weight="700">Wish SSH Server</text>
+  <text class="mono accent" x="230" y="95" font-size="11">internal/server</text>
+  <line x1="230" y1="106" x2="406" y2="106" stroke="#303030" stroke-width="1" />
+  <text class="mono secondary" x="230" y="128" font-size="11.5">• TCP &amp; session limiters</text>
+  <text class="mono secondary" x="230" y="149" font-size="11.5">• PTY-only guard</text>
+  <text class="mono secondary" x="230" y="170" font-size="11.5">• No exec / SFTP / fwd</text>
+  <text class="mono secondary" x="230" y="191" font-size="11.5">• Clamped term (400×120)</text>
+  <text class="mono muted" x="230" y="216" font-size="10.5">Idle 5m · Max 30m</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line class="line" x1="424" y1="144" x2="460" y2="144" />
+  <polygon points="460,144 453,140 453,148" fill="#52524E" />
+
+  <!-- Column 3: Per-session TUI -->
+  <rect class="card" x="462" y="24" width="196" height="240" rx="6" />
+  <text class="mono primary" x="480" y="50" font-size="13" font-weight="700">Session TUI</text>
+  <text class="mono accent" x="480" y="67" font-size="11">Bubble Tea v2 · Lip Gloss</text>
+  <line x1="480" y1="78" x2="640" y2="78" stroke="#303030" stroke-width="1" />
+
+  <rect class="bg" x="478" y="90" width="164" height="44" rx="4" stroke="#303030" />
+  <text class="mono primary" x="490" y="110" font-size="11.5" font-weight="700">Portfolio &amp; Search</text>
+  <text class="mono muted" x="490" y="125" font-size="10.5">Sections 01–07 · / · :</text>
+
+  <rect class="bg" x="478" y="146" width="164" height="44" rx="4" stroke="#303030" />
+  <text class="mono primary" x="490" y="166" font-size="11.5" font-weight="700">Ask AI Client</text>
+  <text class="mono muted" x="490" y="181" font-size="10.5">internal/assistant</text>
+
+  <rect class="bg" x="478" y="202" width="164" height="44" rx="4" stroke="#303030" />
+  <text class="mono primary" x="490" y="222" font-size="11.5" font-weight="700">Braille Arcade</text>
+  <text class="mono muted" x="490" y="237" font-size="10.5">15 FPS · max 3 active</text>
+
+  <!-- Arrow 3 -> 4 (HTTPS SSE) -->
+  <line class="line-accent" x1="658" y1="168" x2="698" y2="168" />
+  <polygon points="698,168 691,164 691,172" fill="#A6B99A" />
+  <text class="mono accent" x="678" y="158" font-size="9.5" text-anchor="middle">SSE</text>
+
+  <!-- Column 4: External Portfolio Backend -->
+  <rect class="card-accent" x="700" y="126" width="136" height="84" rx="6" />
+  <text class="mono primary" x="768" y="156" font-size="12" font-weight="700" text-anchor="middle">Portfolio API</text>
+  <text class="mono muted" x="768" y="174" font-size="10.5" text-anchor="middle">ravirraj.dev</text>
+  <text class="mono accent" x="768" y="191" font-size="10.5" text-anchor="middle">HTTPS Bearer</text>
+</svg>
