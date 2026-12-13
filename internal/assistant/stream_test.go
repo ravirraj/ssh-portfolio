@@ -87,3 +87,16 @@ func TestParseSSEErrorsAndIncompleteStream(t *testing.T) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 }
+
+func TestParseSSETotalStreamBound(t *testing.T) {
+	chunk := "data: {\"type\":\"delta\",\"delta\":\"hello\"}\n\n"
+	repeats := (MaxStreamBytes / len(chunk)) + 10
+	stream := strings.Repeat(chunk, repeats)
+
+	err := ParseSSE(context.Background(), strings.NewReader(stream), func(StreamEvent) error {
+		return nil
+	})
+	if !errors.Is(err, ErrStreamTooLarge) {
+		t.Fatalf("expected ErrStreamTooLarge, got %v", err)
+	}
+}

@@ -153,13 +153,25 @@ func (a *assistantState) applyEvent(msg assistantEventMsg) bool {
 			turn.answer += safe
 		}
 	case "citations":
-		turn.citations = msg.event.Sources
+		cites := msg.event.Sources
+		if len(cites) > assistant.MaxCitations {
+			cites = cites[:assistant.MaxCitations]
+		}
+		turn.citations = cites
 		if len(msg.event.SuggestedFollowUps) > 0 {
-			turn.followUps = msg.event.SuggestedFollowUps
+			fups := msg.event.SuggestedFollowUps
+			if len(fups) > assistant.MaxFollowUps {
+				fups = fups[:assistant.MaxFollowUps]
+			}
+			turn.followUps = fups
 		}
 	case "done":
 		if len(msg.event.SuggestedFollowUps) > 0 {
-			turn.followUps = msg.event.SuggestedFollowUps
+			fups := msg.event.SuggestedFollowUps
+			if len(fups) > assistant.MaxFollowUps {
+				fups = fups[:assistant.MaxFollowUps]
+			}
+			turn.followUps = fups
 		}
 	}
 	return true

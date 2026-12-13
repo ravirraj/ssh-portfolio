@@ -10,9 +10,10 @@ import (
 )
 
 // ParseSSE reads a text/event-stream from r until completion (`done` or `error` event),
-// context cancellation, or stream error.
+// context cancellation, or stream error. Total accumulated bytes are bounded by MaxStreamBytes.
 func ParseSSE(ctx context.Context, r io.Reader, onEvent func(StreamEvent) error) error {
-	reader := bufio.NewReaderSize(r, 4096)
+	lr := &limitCountingReader{r: r, rem: MaxStreamBytes}
+	reader := bufio.NewReaderSize(lr, 4096)
 	var dataLines []string
 	dataBytes := 0
 	sawDone := false
@@ -120,6 +121,23 @@ func ParseSSE(ctx context.Context, r io.Reader, onEvent func(StreamEvent) error)
 			dataLines = append(dataLines, val)
 		}
 	}
+}
+
+type limitCountingReader struct {
+	r   io.Reader
+	rem int
+}
+
+func (l *limitCountingReader) Read(p []byte) (int, error) {
+	if l.rem <= 0 {
+		return 0, ErrStreamTooLarge
+	}
+	if len(p) > l.rem {
+		p = p[:l.rem]
+	}
+	n, err := l.r.Read(p)
+	l.rem -= n
+	return n, err
 }
 
 func readSSELine(r *bufio.Reader, maxLen int) (string, error) {

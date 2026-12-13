@@ -17,13 +17,17 @@ const (
 	MaxHistoryTurns     = 12
 	MaxHistoryTurnChars = 1200
 	MaxEventBytes       = 64 * 1024
+	MaxStreamBytes      = 512 * 1024
 	MaxAnswerChars      = 16_000
 	MaxTranscriptTurns  = 24
+	MaxCitations        = 8
+	MaxFollowUps        = 5
 )
 
 var (
 	ErrStreamIncomplete = errors.New("assistant stream ended before completion")
 	ErrEventTooLarge    = errors.New("assistant stream event exceeded size limit")
+	ErrStreamTooLarge   = errors.New("assistant stream exceeded total response limit")
 	sessionIDRe         = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
 )
 
