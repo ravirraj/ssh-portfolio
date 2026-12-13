@@ -10,11 +10,15 @@ import (
 
 // RenderPlayfield draws the HUD, bordered Braille/ASCII playfield, and state overlays.
 func RenderPlayfield(t ui.Theme, e *Engine, canvas *Canvas, termW, termH int, asciiFallback bool) string {
-	// Minimum workspace needed for HUD(1) + top/bottom border(2) + min rows(10) + footer(2) = 15 rows, 34 cols
-	if termW < MinFieldCols+2 || termH < MinFieldRows+5 {
-		return renderResizeNotice(t, termW, termH)
+	return renderPlayfield(t, e, canvas, ComputeLayout(termW, termH), asciiFallback, false)
+}
+
+func renderPlayfield(t ui.Theme, e *Engine, canvas *Canvas, lay PlayfieldLayout, asciiFallback, capacityErr bool) string {
+	if !lay.CanFit {
+		return renderResizeNotice(t, lay)
 	}
 
+	termW, termH := lay.TermWidth, lay.TermHeight
 	fieldCols := e.Cols
 	fieldRows := e.Rows
 	if canvas.cols != fieldCols || canvas.rows != fieldRows {
@@ -90,7 +94,11 @@ func RenderPlayfield(t ui.Theme, e *Engine, canvas *Canvas, termW, termH int, as
 	case StateReady:
 		overlayMsg = "ASTEROID FIELD — SPACE / ENTER TO LAUNCH"
 	case StatePaused:
-		overlayMsg = "PAUSED — P TO RESUME · ESC PORTFOLIO"
+		if capacityErr {
+			overlayMsg = "PAUSED — ARCADE BUSY · P RETRY · ESC PORTFOLIO"
+		} else {
+			overlayMsg = "PAUSED — P TO RESUME · ESC PORTFOLIO"
+		}
 	case StateGameOver:
 		overlayMsg = fmt.Sprintf("GAME OVER · SCORE %05d — R RESTART", e.Score)
 	}
@@ -100,7 +108,7 @@ func RenderPlayfield(t ui.Theme, e *Engine, canvas *Canvas, termW, termH int, as
 	}
 
 	// Build HUD + Bordered Box + Footer, centered horizontally.
-	boxW := fieldCols + 2
+	boxW := fieldCols + lay.BorderCols
 	padLeft := max(0, (termW-boxW)/2)
 	margin := strings.Repeat(" ", padLeft)
 
@@ -184,7 +192,8 @@ func arcadeFooterHints(st GameState) []ui.KeyHint {
 	}
 }
 
-func renderResizeNotice(t ui.Theme, w, h int) string {
+func renderResizeNotice(t ui.Theme, lay PlayfieldLayout) string {
+	w, h := lay.TermWidth, lay.TermHeight
 	if w <= 0 || h <= 0 {
 		return ""
 	}
@@ -192,7 +201,7 @@ func renderResizeNotice(t ui.Theme, w, h int) string {
 		ui.PadRight(t.HeroTitle.Render("ASTEROID FIELD"), w),
 		strings.Repeat(" ", w),
 		ui.PadRight(t.SecondaryText.Render(fmt.Sprintf("Terminal too small (%dx%d).", w, h)), w),
-		ui.PadRight(t.MutedText.Render(fmt.Sprintf("Resize to >= %dx%d or press Esc.", MinFieldCols+2, MinFieldRows+5)), w),
+		ui.PadRight(t.MutedText.Render(fmt.Sprintf("Resize to >= %dx%d or press Esc.", lay.MinTermWidth, lay.MinTermHeight)), w),
 	}
 	for len(lines) < h {
 		lines = append(lines, strings.Repeat(" ", w))

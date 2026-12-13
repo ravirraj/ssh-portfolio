@@ -19,30 +19,30 @@ func (m Model) renderSectionContentWithSelection(width int) (lines []string, sel
 	}
 	selStart, selEnd = -1, -1
 
-	sec := sections[m.activeSection]
+	spec, num := sectionSpecByID(m.activeSection)
 	lines = []string{
-		ui.RenderSectionHeading(m.theme, sec.Number, sec.Label, width),
+		ui.RenderSectionHeading(m.theme, num, spec.Label, width),
 		"",
 	}
 
 	var body []string
 	var bodyStart, bodyEnd int
 	switch m.activeSection {
-	case 0:
+	case SectionOverview:
 		body, bodyStart, bodyEnd = m.renderOverview(width)
-	case 1:
+	case SectionProjects:
 		body, bodyStart, bodyEnd = m.renderProjects(width)
-	case 2:
+	case SectionOpenSource:
 		body, bodyStart, bodyEnd = m.renderOpenSource(width)
-	case 3:
+	case SectionStack:
 		body = m.renderStack(width)
 		bodyStart, bodyEnd = -1, -1
-	case 4:
+	case SectionResume:
 		body = m.renderResume(width)
 		bodyStart, bodyEnd = -1, -1
-	case 5:
+	case SectionLinks:
 		body, bodyStart, bodyEnd = m.renderLinks(width)
-	case 6:
+	case SectionAskAI:
 		body = m.renderAssistant(width)
 		bodyStart, bodyEnd = -1, -1
 	}
@@ -138,8 +138,11 @@ func (m Model) renderOverview(width int) ([]string, int, int) {
 }
 
 func (m Model) renderProjects(width int) ([]string, int, int) {
-	if m.projectExpanded && m.selectedProject >= 0 && m.selectedProject < len(m.portfolio.Projects) {
-		return m.renderProjectDetail(m.portfolio.Projects[m.selectedProject], width), -1, -1
+	if len(m.portfolio.Projects) == 0 {
+		return []string{ui.Truncate(m.theme.MutedText.Render("No projects listed."), width)}, -1, -1
+	}
+	if m.projects.expanded && m.projects.selected >= 0 && m.projects.selected < len(m.portfolio.Projects) {
+		return m.renderProjectDetail(m.portfolio.Projects[m.projects.selected], width), -1, -1
 	}
 
 	var lines []string
@@ -147,7 +150,7 @@ func (m Model) renderProjects(width int) ([]string, int, int) {
 	selStart, selEnd := -1, -1
 
 	for i, proj := range m.portfolio.Projects {
-		selected := i == m.selectedProject
+		selected := i == m.projects.selected
 		if selected {
 			selStart = len(lines)
 		}
@@ -277,8 +280,11 @@ func (m Model) findPRByFlatIndex(target int) (portfolio.Contribution, portfolio.
 }
 
 func (m Model) renderOpenSource(width int) ([]string, int, int) {
-	if m.prExpanded {
-		if contrib, pr, ok := m.findPRByFlatIndex(m.selectedPR); ok {
+	if len(m.portfolio.OpenSource) == 0 {
+		return []string{ui.Truncate(m.theme.MutedText.Render("No open-source contributions listed."), width)}, -1, -1
+	}
+	if m.prs.expanded {
+		if contrib, pr, ok := m.findPRByFlatIndex(m.prs.selected); ok {
 			return m.renderPRDetail(contrib, pr, width), -1, -1
 		}
 	}
@@ -309,7 +315,7 @@ func (m Model) renderOpenSource(width int) ([]string, int, int) {
 		lines = append(lines, "")
 
 		for _, pr := range contrib.PRs {
-			selected := flatIdx == m.selectedPR
+			selected := flatIdx == m.prs.selected
 			if selected {
 				selStart = len(lines)
 			}
@@ -384,6 +390,9 @@ func (m Model) renderPRDetail(contrib portfolio.Contribution, pr portfolio.PullR
 }
 
 func (m Model) renderStack(width int) []string {
+	if len(m.portfolio.Stack) == 0 {
+		return []string{ui.Truncate(m.theme.MutedText.Render("No stack items listed."), width)}
+	}
 	var lines []string
 	for i, group := range m.portfolio.Stack {
 		lines = append(lines, ui.Truncate(m.theme.Eyebrow.Render(strings.ToUpper(group.Label)), width))
@@ -427,9 +436,15 @@ func (m Model) renderResume(width int) []string {
 	lines = append(lines, "")
 	lines = append(lines, ui.Truncate(m.theme.Eyebrow.Render("TECHNICAL SKILLS"), width))
 	for _, g := range m.portfolio.Stack {
-		row := m.theme.Body.Render(g.Label+": ") + m.theme.SecondaryText.Render(strings.Join(g.Items, ", "))
-		for _, wl := range ui.Wrap(row, width) {
-			lines = append(lines, wl)
+		prefix := g.Label + ": "
+		plain := prefix + strings.Join(g.Items, ", ")
+		for idx, wl := range ui.Wrap(plain, width) {
+			if idx == 0 && strings.HasPrefix(wl, prefix) {
+				rest := strings.TrimPrefix(wl, prefix)
+				lines = append(lines, m.theme.Body.Render(prefix)+m.theme.SecondaryText.Render(rest))
+			} else {
+				lines = append(lines, m.theme.SecondaryText.Render(wl))
+			}
 		}
 	}
 
@@ -462,6 +477,9 @@ func (m Model) renderResume(width int) []string {
 }
 
 func (m Model) renderLinks(width int) ([]string, int, int) {
+	if len(m.portfolio.Links) == 0 {
+		return []string{ui.Truncate(m.theme.MutedText.Render("No links listed."), width)}, -1, -1
+	}
 	var lines []string
 	contentFocused := m.focus == FocusContent
 	selStart, selEnd := -1, -1
@@ -470,10 +488,19 @@ func (m Model) renderLinks(width int) ([]string, int, int) {
 		selected := i == m.selectedLink
 		if selected {
 			selStart = len(lines)
-			selEnd = len(lines)
 		}
 		linked := ui.Hyperlink(link.URL, link.URL)
-		lines = append(lines, ui.RenderSelectedRow(m.theme, link.Label, linked, selected, contentFocused, width)...)
+		fitsInline := ui.DisplayWidth("▸ "+link.Label)+3+ui.DisplayWidth(link.URL) <= width
+		if fitsInline {
+			lines = append(lines, ui.RenderSelectedRow(m.theme, link.Label, linked, selected, contentFocused, width)...)
+		} else {
+			lines = append(lines, ui.RenderSelectedRow(m.theme, link.Label, "", selected, contentFocused, width)...)
+			urlW := ui.Clamp(width-2, 4, width)
+			lines = append(lines, "  "+m.theme.MutedText.Render(ui.Hyperlink(link.URL, ui.Truncate(link.URL, urlW))))
+		}
+		if selected {
+			selEnd = len(lines) - 1
+		}
 	}
 
 	lines = append(lines, "")

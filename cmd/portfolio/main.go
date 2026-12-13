@@ -1,12 +1,10 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"log/slog"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 
 	"github.com/ravirraj/tui-portfolio/internal/config"
@@ -17,7 +15,7 @@ import (
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
-	loadDotEnv(".env")
+	config.LoadDotEnv(".env")
 
 	cfg, err := config.LoadFromEnv()
 	if err != nil {
@@ -55,34 +53,4 @@ func main() {
 	}
 
 	logger.Info("SSH server stopped cleanly")
-}
-
-// loadDotEnv loads key=value pairs from path if it exists, without overriding
-// variables already set in the process environment.
-func loadDotEnv(path string) {
-	f, err := os.Open(path)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		key, val, ok := strings.Cut(line, "=")
-		if !ok {
-			continue
-		}
-		key = strings.TrimSpace(key)
-		val = strings.TrimSpace(val)
-		if len(val) >= 2 && ((val[0] == '"' && val[len(val)-1] == '"') || (val[0] == '\'' && val[len(val)-1] == '\'')) {
-			val = val[1 : len(val)-1]
-		}
-		if key != "" && os.Getenv(key) == "" {
-			_ = os.Setenv(key, val)
-		}
-	}
 }

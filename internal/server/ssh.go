@@ -215,7 +215,6 @@ func (s *Server) programHandler(data portfolio.Portfolio, idx tui.SearchIndex, a
 			AssistantClient:    assistantClient,
 			AssistantSessionID: assistantSessionID,
 			SessionCtx:         sess.Context(),
-			ArcadeLimiter:      gameLimiter,
 			ArcadeGuard:        arcadeGuard,
 			ArcadeSeed:         int64(seq) * 7919,
 		})

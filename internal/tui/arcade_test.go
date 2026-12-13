@@ -48,7 +48,7 @@ func TestArcadeEntryStateRestorationSessionIsolationAndLimiter(t *testing.T) {
 	lim := arcade.NewLimiter(3)
 
 	// Navigate to Projects -> InkRush before entering :space.
-	m1 := NewModel(p, SessionInfo{Width: 100, Height: 30, ArcadeLimiter: lim, ArcadeSeed: 1})
+	m1 := NewModel(p, SessionInfo{Width: 100, Height: 30, ArcadeGuard: arcade.NewSessionGuard(lim), ArcadeSeed: 1})
 	u, _ := m1.Update(tea.KeyPressMsg{Code: '2', Text: "2"})
 	m1 = u.(Model)
 	u, _ = m1.Update(tea.KeyPressMsg{Code: tea.KeyTab})
@@ -68,7 +68,7 @@ func TestArcadeEntryStateRestorationSessionIsolationAndLimiter(t *testing.T) {
 
 	// Fill remaining 2 slots with m2 and m3; m4 is rejected gracefully.
 	enterSpace := func(seed int64) Model {
-		m := NewModel(p, SessionInfo{Width: 100, Height: 30, ArcadeLimiter: lim, ArcadeSeed: seed})
+		m := NewModel(p, SessionInfo{Width: 100, Height: 30, ArcadeGuard: arcade.NewSessionGuard(lim), ArcadeSeed: seed})
 		uu, _ := m.Update(tea.KeyPressMsg{Code: ':', Text: ":"})
 		m = uu.(Model)
 		m = typeString(m, "space")
@@ -93,9 +93,9 @@ func TestArcadeEntryStateRestorationSessionIsolationAndLimiter(t *testing.T) {
 		u, _ = m1.Update(msg)
 		m1 = u.(Model)
 	}
-	if m1.screen != ScreenPortfolio || m1.activeSection != 1 || m1.selectedProject != 1 || lim.Active() != 2 {
+	if m1.screen != ScreenPortfolio || m1.activeSection != SectionProjects || m1.projects.selected != 1 || lim.Active() != 2 {
 		t.Fatalf("expected restored portfolio state and active=2, got screen=%v sec=%d proj=%d active=%d",
-			m1.screen, m1.activeSection, m1.selectedProject, lim.Active())
+			m1.screen, m1.activeSection, m1.projects.selected, lim.Active())
 	}
 
 	// Clean up m2 and m3.

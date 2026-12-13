@@ -21,7 +21,7 @@ const (
 // SearchEntry is an immutable indexed item in the portfolio search index.
 type SearchEntry struct {
 	Kind        SearchTargetKind
-	SectionIdx  int
+	SectionID   SectionID
 	ProjectIdx  int
 	PRFlatIdx   int
 	Order       int
@@ -49,43 +49,22 @@ func NewSearchIndex(p portfolio.Portfolio) SearchIndex {
 	var entries []SearchEntry
 	order := 0
 
-	// 1. Sections
-	sectionKeywords := [][]string{
-		{"overview", "bio", "summary", "about", "pune", "sppu"},
-		{"projects", "work", "systems", "fullstack"},
-		{"opensource", "open", "source", "contributions", "prs", "github"},
-		{"stack", "tech", "skills", "languages", "tools", "databases"},
-		{"resume", "cv", "education", "experience", "leadership"},
-		{"links", "contact", "email", "github", "linkedin", "website"},
-		{"ask", "ai", "assistant", "chat", "qa", "question"},
-	}
-	sectionDescs := []string{
-		p.Overview.Role,
-		fmt.Sprintf("%d personal engineering projects", len(p.Projects)),
-		fmt.Sprintf("%d merged pull requests across %d repositories", p.DocumentedPRCount(), len(p.OpenSource)),
-		"Languages, backend, frontend, databases, and tools",
-		p.Resume.Education.Degree,
-		"Website, GitHub, LinkedIn, and Email",
-		"Ask AI questions about Raviraj's portfolio",
-	}
-	for i, sec := range sections {
-		var kw []string
-		if i < len(sectionKeywords) {
-			kw = sectionKeywords[i]
-		}
+	// 1. Sections (built from canonical sectionRegistry)
+	for i, spec := range sectionRegistry {
+		num := fmt.Sprintf("%02d", i+1)
 		desc := ""
-		if i < len(sectionDescs) {
-			desc = sectionDescs[i]
+		if spec.SearchDesc != nil {
+			desc = spec.SearchDesc(p)
 		}
 		entries = append(entries, SearchEntry{
 			Kind:        TargetSection,
-			SectionIdx:  i,
+			SectionID:   spec.ID,
 			Order:       order,
-			Title:       sec.Label,
+			Title:       spec.Label,
 			Subtitle:    desc,
 			Category:    "Section",
-			Identifiers: []string{sec.Number, strings.ToLower(sec.Label)},
-			Tokens:      kw,
+			Identifiers: []string{num, strings.ToLower(spec.Label)},
+			Tokens:      spec.SearchKeywords,
 			Description: desc,
 		})
 		order++
@@ -95,7 +74,7 @@ func NewSearchIndex(p portfolio.Portfolio) SearchIndex {
 	for i, proj := range p.Projects {
 		entries = append(entries, SearchEntry{
 			Kind:        TargetProject,
-			SectionIdx:  1,
+			SectionID:   SectionProjects,
 			ProjectIdx:  i,
 			Order:       order,
 			Title:       proj.Title,
@@ -116,7 +95,7 @@ func NewSearchIndex(p portfolio.Portfolio) SearchIndex {
 			hashNum := "#" + numStr
 			entries = append(entries, SearchEntry{
 				Kind:        TargetPR,
-				SectionIdx:  2,
+				SectionID:   SectionOpenSource,
 				PRFlatIdx:   flatPR,
 				Order:       order,
 				Title:       fmt.Sprintf("%s %s — %s", contrib.Company, hashNum, pr.Title),
@@ -148,7 +127,7 @@ func (idx SearchIndex) Query(rawQuery string) []SearchResult {
 			}
 		}
 		for _, e := range idx.entries {
-			if e.Kind == TargetSection && (e.SectionIdx == 2 || e.SectionIdx == 4) {
+			if e.Kind == TargetSection && (e.SectionID == SectionOpenSource || e.SectionID == SectionResume) {
 				defaults = append(defaults, SearchResult{Entry: e, Score: 50})
 			}
 		}

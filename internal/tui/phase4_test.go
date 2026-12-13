@@ -85,8 +85,8 @@ func TestSearchModeIsolationActivationAndEscapeRestore(t *testing.T) {
 	m = u.(Model)
 	u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = u.(Model)
-	if !m.projectExpanded || m.selectedProject != 1 {
-		t.Fatalf("precondition failed: expanded=%v proj=%d", m.projectExpanded, m.selectedProject)
+	if !m.projects.expanded || m.projects.selected != 1 {
+		t.Fatalf("precondition failed: expanded=%v proj=%d", m.projects.expanded, m.projects.selected)
 	}
 
 	// Open search with '/'.
@@ -105,9 +105,9 @@ func TestSearchModeIsolationActivationAndEscapeRestore(t *testing.T) {
 	// Escape restores exact previous state (Projects -> InkRush expanded).
 	u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	m = u.(Model)
-	if m.modeState != ModeNormal || !m.projectExpanded || m.selectedProject != 1 || m.activeSection != 1 {
+	if m.modeState != ModeNormal || !m.projects.expanded || m.projects.selected != 1 || m.activeSection != SectionProjects {
 		t.Fatalf("Escape did not restore state: mode=%v expanded=%v proj=%d sec=%d",
-			m.modeState, m.projectExpanded, m.selectedProject, m.activeSection)
+			m.modeState, m.projects.expanded, m.projects.selected, m.activeSection)
 	}
 
 	// Ctrl+K opens search, search '#745' and Enter opens PR #745 detail.
@@ -119,9 +119,9 @@ func TestSearchModeIsolationActivationAndEscapeRestore(t *testing.T) {
 	m = typeString(m, "#745")
 	u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = u.(Model)
-	if m.modeState != ModeNormal || m.activeSection != 2 || !m.prExpanded || m.selectedPR != 0 {
+	if m.modeState != ModeNormal || m.activeSection != SectionOpenSource || !m.prs.expanded || m.prs.selected != 0 {
 		t.Fatalf("expected PR #745 opened, got mode=%v sec=%d prExp=%v pr=%d",
-			m.modeState, m.activeSection, m.prExpanded, m.selectedPR)
+			m.modeState, m.activeSection, m.prs.expanded, m.prs.selected)
 	}
 }
 

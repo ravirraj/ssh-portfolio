@@ -24,7 +24,9 @@ type tickMsg struct {
 type Model struct {
 	Engine        *Engine
 	Canvas        *Canvas
+	Guard         *SessionGuard
 	ASCIIFallback bool
+	CapacityErr   bool
 	FPS           int
 	Width         int
 	Height        int
@@ -38,26 +40,23 @@ func NewModel(seed int64, w, h, fps int) Model {
 	} else if fps > MaxFPS {
 		fps = MaxFPS
 	}
-	cols, rows := fieldSizeForTerminal(w, h)
+	lay := ComputeLayout(w, h)
 	return Model{
-		Engine: NewEngine(seed, cols, rows),
-		Canvas: NewCanvas(cols, rows),
+		Engine: NewEngine(seed, lay.FieldCols, lay.FieldRows),
+		Canvas: NewCanvas(lay.FieldCols, lay.FieldRows),
 		FPS:    fps,
 		Width:  w,
 		Height: h,
 	}
 }
 
-func fieldSizeForTerminal(w, h int) (int, int) {
-	cols := ui.Clamp(w-6, MinFieldCols, MaxFieldCols)
-	rows := ui.Clamp(h-6, MinFieldRows, MaxFieldRows)
-	return cols, rows
+// Layout returns the authoritative playfield layout for the model's current terminal size.
+func (m Model) Layout() PlayfieldLayout {
+	return ComputeLayout(m.Width, m.Height)
 }
 
 func (m Model) canTick() bool {
-	return m.Engine.State == StatePlaying &&
-		m.Width >= MinFieldCols+2 &&
-		m.Height >= MinFieldRows+5
+	return m.Engine.State == StatePlaying && m.Layout().CanFit
 }
 
 func (m *Model) scheduleTick() tea.Cmd {
@@ -72,24 +71,44 @@ func (m *Model) scheduleTick() tea.Cmd {
 	})
 }
 
-// Stop cancels any pending ticks by advancing tickSeq and pausing if playing.
+func (m *Model) startOrResume(reset bool) tea.Cmd {
+	if !m.Layout().CanFit {
+		return nil
+	}
+	if m.Guard != nil && !m.Guard.Acquire() {
+		m.CapacityErr = true
+		return nil
+	}
+	m.CapacityErr = false
+	if reset {
+		m.Engine.Reset(true)
+	} else {
+		m.Engine.State = StatePlaying
+	}
+	return m.scheduleTick()
+}
+
+// Stop cancels any pending ticks, pauses if playing, and releases the admission slot.
 func (m *Model) Stop() {
 	m.tickSeq++
+	m.CapacityErr = false
 	if m.Engine.State == StatePlaying {
 		m.Engine.State = StatePaused
 	}
+	if m.Guard != nil {
+		m.Guard.Release()
+	}
 }
 
-// Resize updates terminal dimensions and suspends ticks if terminal becomes too small.
+// Resize updates terminal dimensions and suspends active gameplay if the terminal becomes undersized.
 func (m *Model) Resize(w, h int) tea.Cmd {
 	m.Width = w
 	m.Height = h
-	cols, rows := fieldSizeForTerminal(w, h)
-	m.Engine.SetDimensions(cols, rows)
-	m.Canvas.Resize(cols, rows)
-	if !m.canTick() {
-		m.tickSeq++
-		return nil
+	lay := m.Layout()
+	m.Engine.SetDimensions(lay.FieldCols, lay.FieldRows)
+	m.Canvas.Resize(lay.FieldCols, lay.FieldRows)
+	if !lay.CanFit && m.Engine.State == StatePlaying {
+		m.Stop()
 	}
 	return nil
 }
@@ -120,16 +139,14 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 		case "space":
 			if m.Engine.State == StateReady {
-				m.Engine.Reset(true)
-				return m, m.scheduleTick()
+				return m, m.startOrResume(true)
 			}
 			m.Engine.Fire()
 			return m, nil
 
 		case "enter":
 			if m.Engine.State == StateReady {
-				m.Engine.Reset(true)
-				return m, m.scheduleTick()
+				return m, m.startOrResume(true)
 			}
 			return m, nil
 
@@ -139,15 +156,13 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 				m.Engine.State = StatePaused
 				m.tickSeq++
 			case StatePaused:
-				m.Engine.State = StatePlaying
-				return m, m.scheduleTick()
+				return m, m.startOrResume(false)
 			}
 			return m, nil
 
 		case "r":
 			if m.Engine.State == StateGameOver || m.Engine.State == StatePaused {
-				m.Engine.Reset(true)
-				return m, m.scheduleTick()
+				return m, m.startOrResume(true)
 			}
 			return m, nil
 		}
@@ -157,5 +172,5 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 // View renders the arcade screen using the shared portfolio theme.
 func (m Model) View(t ui.Theme) string {
-	return RenderPlayfield(t, m.Engine, m.Canvas, m.Width, m.Height, m.ASCIIFallback)
+	return renderPlayfield(t, m.Engine, m.Canvas, m.Layout(), m.ASCIIFallback, m.CapacityErr)
 }

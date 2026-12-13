@@ -81,8 +81,8 @@ func TestProjectsSelectionExpandCollapseAndScrollBounds(t *testing.T) {
 	// Expand EchoID (index 0).
 	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(Model)
-	if !m.projectExpanded || m.selectedProject != 0 {
-		t.Fatalf("expected EchoID expanded, got expanded=%v sel=%d", m.projectExpanded, m.selectedProject)
+	if !m.projects.expanded || m.projects.selected != 0 {
+		t.Fatalf("expected EchoID expanded, got expanded=%v sel=%d", m.projects.expanded, m.projects.selected)
 	}
 	view := m.View()
 	if !strings.Contains(view.Content, "0.12 ms") {
@@ -94,8 +94,8 @@ func TestProjectsSelectionExpandCollapseAndScrollBounds(t *testing.T) {
 		updated, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 		m = updated.(Model)
 	}
-	if m.projectDetailScroll < 0 {
-		t.Fatalf("projectDetailScroll became negative: %d", m.projectDetailScroll)
+	if m.projects.detailScroll < 0 {
+		t.Fatalf("projects.detailScroll became negative: %d", m.projects.detailScroll)
 	}
 	scrolledView := m.View()
 	if !strings.Contains(scrolledView.Content, "BENCHMARK SCOPE") {
@@ -105,32 +105,32 @@ func TestProjectsSelectionExpandCollapseAndScrollBounds(t *testing.T) {
 		updated, _ = m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
 		m = updated.(Model)
 	}
-	if m.projectDetailScroll != 0 {
-		t.Fatalf("expected projectDetailScroll 0 after scrolling back up, got %d", m.projectDetailScroll)
+	if m.projects.detailScroll != 0 {
+		t.Fatalf("expected projects.detailScroll 0 after scrolling back up, got %d", m.projects.detailScroll)
 	}
 
 	// Esc collapses project detail without leaving FocusContent.
 	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	m = updated.(Model)
-	if m.projectExpanded || m.focus != FocusContent {
-		t.Fatalf("expected collapsed project in FocusContent, got expanded=%v focus=%v", m.projectExpanded, m.focus)
+	if m.projects.expanded || m.focus != FocusContent {
+		t.Fatalf("expected collapsed project in FocusContent, got expanded=%v focus=%v", m.projects.expanded, m.focus)
 	}
 
 	// Move down to InkRush.
 	updated, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 	m = updated.(Model)
-	if m.selectedProject != 1 {
-		t.Fatalf("expected selectedProject=1 (InkRush), got %d", m.selectedProject)
+	if m.projects.selected != 1 {
+		t.Fatalf("expected projects.selected=1 (InkRush), got %d", m.projects.selected)
 	}
 
 	// Verify all 4 projects expand cleanly with verified details and restore selection on Esc.
 	expectedTitles := []string{"EchoID", "InkRush", "Terminal Chat", "Anatomy"}
 	for idx, title := range expectedTitles {
-		m.selectedProject = idx
-		m.projectExpanded = false
+		m.projects.selected = idx
+		m.projects.expanded = false
 		u, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = u.(Model)
-		if !m.projectExpanded {
+		if !m.projects.expanded {
 			t.Fatalf("expected project %s to expand", title)
 		}
 		plain := ansi.Strip(m.View().Content)
@@ -147,7 +147,7 @@ func TestProjectsSelectionExpandCollapseAndScrollBounds(t *testing.T) {
 		}
 		u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 		m = u.(Model)
-		if m.projectExpanded || m.selectedProject != idx {
+		if m.projects.expanded || m.projects.selected != idx {
 			t.Fatalf("Esc did not restore project %d selection", idx)
 		}
 	}
@@ -167,15 +167,15 @@ func TestOpenSourcePRExpandCollapseAndIndependentScroll(t *testing.T) {
 		u, _ = m.Update(tea.KeyPressMsg{Code: 'j', Text: "j"})
 		m = u.(Model)
 	}
-	if m.selectedPR != 4 {
-		t.Fatalf("expected selectedPR=4, got %d", m.selectedPR)
+	if m.prs.selected != 4 {
+		t.Fatalf("expected prs.selected=4, got %d", m.prs.selected)
 	}
-	savedListScroll := m.scrollOffsets[2]
+	savedListScroll := m.scrollOffsets[SectionOpenSource]
 
 	// Expand PR #605.
 	u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = u.(Model)
-	if !m.prExpanded {
+	if !m.prs.expanded {
 		t.Fatal("expected PR detail to expand")
 	}
 	plain := ansi.Strip(m.View().Content)
@@ -186,8 +186,8 @@ func TestOpenSourcePRExpandCollapseAndIndependentScroll(t *testing.T) {
 	// Esc restores PR selection and list scroll position.
 	u, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	m = u.(Model)
-	if m.prExpanded || m.selectedPR != 4 || m.scrollOffsets[2] != savedListScroll {
-		t.Fatalf("Esc did not restore PR list state: expanded=%v pr=%d scroll=%d", m.prExpanded, m.selectedPR, m.scrollOffsets[2])
+	if m.prs.expanded || m.prs.selected != 4 || m.scrollOffsets[SectionOpenSource] != savedListScroll {
+		t.Fatalf("Esc did not restore PR list state: expanded=%v pr=%d scroll=%d", m.prs.expanded, m.prs.selected, m.scrollOffsets[SectionOpenSource])
 	}
 
 	// Independent scroll positions across sections (Resume vs Stack).
@@ -260,8 +260,9 @@ func TestResponsiveLayoutsAndRepeatedResizes(t *testing.T) {
 		navW, _, _ := m.layoutDimensions()
 		expectedSepCol := padLeft + navW + 2
 
-		for sec := 0; sec < len(sections); sec++ {
-			m.switchSection(sec)
+		for _, spec := range sectionRegistry {
+			m.switchSection(spec.ID)
+			sec := spec.ID
 			v := m.View()
 			lines := strings.Split(v.Content, "\n")
 			if len(lines) > sz.h {

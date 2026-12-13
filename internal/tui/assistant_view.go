@@ -1,140 +1,11 @@
 package tui
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
-	"github.com/ravirraj/tui-portfolio/internal/assistant"
 	"github.com/ravirraj/tui-portfolio/internal/ui"
 )
-
-type assistantTurn struct {
-	question  string
-	answer    string
-	pending   string
-	citations []assistant.Citation
-	followUps []string
-	completed bool
-	errText   string
-}
-
-type assistantState struct {
-	client     *assistant.Client
-	sessionID  string
-	sessionCtx context.Context
-	turns      []assistantTurn
-	input      cmdLine
-	streaming  bool
-	reqSeq     uint64
-	cancel     context.CancelFunc
-	streamCh   <-chan tea.Msg
-}
-
-type assistantEventMsg struct {
-	reqID uint64
-	event assistant.StreamEvent
-}
-
-type assistantDoneMsg struct {
-	reqID uint64
-	err   error
-}
-
-func waitForAssistantMsg(ch <-chan tea.Msg) tea.Cmd {
-	if ch == nil {
-		return nil
-	}
-	return func() tea.Msg {
-		msg, ok := <-ch
-		if !ok {
-			return nil
-		}
-		return msg
-	}
-}
-
-func (a *assistantState) completedHistory() []assistant.ChatTurn {
-	var hist []assistant.ChatTurn
-	for _, t := range a.turns {
-		if !t.completed || t.errText != "" || strings.TrimSpace(t.answer) == "" {
-			continue
-		}
-		hist = append(hist,
-			assistant.ChatTurn{Role: "user", Content: t.question},
-			assistant.ChatTurn{Role: "assistant", Content: t.answer},
-		)
-	}
-	if len(hist) > assistant.MaxHistoryTurns {
-		hist = hist[len(hist)-assistant.MaxHistoryTurns:]
-	}
-	return hist
-}
-
-func (a *assistantState) cancelActive() {
-	a.reqSeq++
-	a.streaming = false
-	if a.cancel != nil {
-		a.cancel()
-		a.cancel = nil
-	}
-	a.streamCh = nil
-}
-
-func (a *assistantState) clearConversation() {
-	a.cancelActive()
-	a.turns = nil
-	a.input.reset()
-}
-
-func (a *assistantState) startRequest(question string) tea.Cmd {
-	a.cancelActive()
-
-	hist := a.completedHistory()
-	a.turns = append(a.turns, assistantTurn{question: question})
-	if len(a.turns) > assistant.MaxTranscriptTurns {
-		a.turns = a.turns[len(a.turns)-assistant.MaxTranscriptTurns:]
-	}
-
-	parentCtx := a.sessionCtx
-	if parentCtx == nil {
-		parentCtx = context.Background()
-	}
-	reqCtx, cancel := context.WithCancel(parentCtx)
-	reqID := a.reqSeq
-	a.cancel = cancel
-	a.streaming = true
-
-	ch := make(chan tea.Msg, 32)
-	a.streamCh = ch
-
-	client := a.client
-	sessionID := a.sessionID
-
-	go func() {
-		defer close(ch)
-		err := client.StreamChat(reqCtx, sessionID, question, hist, func(ev assistant.StreamEvent) error {
-			select {
-			case ch <- assistantEventMsg{reqID: reqID, event: ev}:
-				return nil
-			case <-reqCtx.Done():
-				return reqCtx.Err()
-			}
-		})
-		select {
-		case ch <- assistantDoneMsg{reqID: reqID, err: err}:
-		case <-reqCtx.Done():
-			// Still notify TUI if stream was cancelled locally.
-			select {
-			case ch <- assistantDoneMsg{reqID: reqID, err: err}:
-			default:
-			}
-		}
-	}()
-
-	return waitForAssistantMsg(ch)
-}
 
 func (m *Model) renderAssistant(width int) []string {
 	if width <= 0 {
@@ -208,10 +79,15 @@ func (m *Model) renderAssistant(width int) []string {
 					title = "Source"
 				}
 				if ui.ValidPublicURL(c.URL) {
-					link := ui.Hyperlink(c.URL, title)
-					entry := fmt.Sprintf("[%d] %s — %s", ci+1, link, c.URL)
-					for _, wl := range ui.Wrap(entry, width) {
-						lines = append(lines, m.theme.SecondaryText.Render(wl))
+					prefix := fmt.Sprintf("[%d] ", ci+1)
+					titleAvail := ui.Clamp(width-len(prefix), 8, width)
+					link := ui.Hyperlink(c.URL, ui.Truncate(title, titleAvail))
+					lines = append(lines, m.theme.Body.Render(prefix)+m.theme.SecondaryText.Render(link))
+					if c.URL != title {
+						urlAvail := ui.Clamp(width-4, 8, width)
+						for _, wl := range ui.Wrap(c.URL, urlAvail) {
+							lines = append(lines, "    "+m.theme.MutedText.Render(wl))
+						}
 					}
 				} else {
 					for _, wl := range ui.Wrap(fmt.Sprintf("[%d] %s", ci+1, title), width) {
@@ -233,8 +109,14 @@ func (m *Model) renderAssistant(width int) []string {
 
 		if turn.errText != "" {
 			lines = append(lines, "")
-			for _, wl := range ui.Wrap("Note: "+turn.errText, width) {
-				lines = append(lines, m.theme.MutedText.Render(wl))
+			const errPrefix = "Error: "
+			for idx, wl := range ui.Wrap(errPrefix+turn.errText, width) {
+				if idx == 0 && strings.HasPrefix(wl, errPrefix) {
+					rest := strings.TrimPrefix(wl, errPrefix)
+					lines = append(lines, m.theme.AccentLabel.Render(errPrefix)+m.theme.SecondaryText.Render(rest))
+				} else {
+					lines = append(lines, m.theme.SecondaryText.Render(wl))
+				}
 			}
 		}
 

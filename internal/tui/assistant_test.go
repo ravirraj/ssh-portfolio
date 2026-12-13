@@ -89,7 +89,7 @@ func TestAssistantStreamingIsolationCancellationAndHistory(t *testing.T) {
 	// Stale request event is ignored.
 	m.assistant.turns = append(m.assistant.turns, assistantTurn{question: "test"})
 	m.assistant.reqSeq = 5
-	m.applyAssistantEvent(assistantEventMsg{
+	m.handleAssistantEvent(assistantEventMsg{
 		reqID: 4,
 		event: assistant.StreamEvent{Type: "delta", Delta: "STALE"},
 	})
@@ -98,7 +98,7 @@ func TestAssistantStreamingIsolationCancellationAndHistory(t *testing.T) {
 	}
 
 	// Valid event sanitizes ESC sequences and records citation; incomplete turn excluded from history.
-	m.applyAssistantEvent(assistantEventMsg{
+	m.handleAssistantEvent(assistantEventMsg{
 		reqID: 5,
 		event: assistant.StreamEvent{Type: "delta", Delta: "Safe \x1b[31mtext"},
 	})
@@ -108,7 +108,7 @@ func TestAssistantStreamingIsolationCancellationAndHistory(t *testing.T) {
 	if len(m.assistant.completedHistory()) != 0 {
 		t.Fatal("incomplete turn must not appear in completedHistory")
 	}
-	m.applyAssistantDone(assistantDoneMsg{reqID: 5, err: nil})
+	m.handleAssistantDone(assistantDoneMsg{reqID: 5, err: nil})
 	if len(m.assistant.completedHistory()) != 2 {
 		t.Fatalf("expected 2 history entries after completion, got %d", len(m.assistant.completedHistory()))
 	}

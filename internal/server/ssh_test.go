@@ -502,3 +502,73 @@ func TestStalledHandshakeIdleAndMaxDurationTimeouts(t *testing.T) {
 	}
 	waitForCountersZero(t, srv)
 }
+
+func TestSSHEndToEndPortfolioSearchCommandAssistantArcadeResize(t *testing.T) {
+	_, addr, _ := startTestServer(t, 4)
+
+	client := dialSSH(t, addr)
+	defer client.Close()
+
+	sess, err := client.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession(): %v", err)
+	}
+	defer sess.Close()
+
+	if err := sess.RequestPty("xterm-256color", 30, 100, gossh.TerminalModes{}); err != nil {
+		t.Fatalf("RequestPty(): %v", err)
+	}
+	stdout, err := sess.StdoutPipe()
+	if err != nil {
+		t.Fatalf("StdoutPipe(): %v", err)
+	}
+	stdin, err := sess.StdinPipe()
+	if err != nil {
+		t.Fatalf("StdinPipe(): %v", err)
+	}
+	if err := sess.Shell(); err != nil {
+		t.Fatalf("Shell(): %v", err)
+	}
+
+	// 1. Portfolio initial render.
+	_ = readUntilContains(t, stdout, "Raviraj Patil", 3*time.Second)
+
+	// 2. Portfolio navigation & Ask AI view.
+	_, _ = stdin.Write([]byte("7"))
+	_ = readUntilContains(t, stdout, "Ask AI is currently disabled", 3*time.Second)
+
+	// 3. Search mode & cancel.
+	_, _ = stdin.Write([]byte("/echo"))
+	_ = readUntilContains(t, stdout, "EchoID", 3*time.Second)
+	_, _ = stdin.Write([]byte{0x1b}) // Esc
+	time.Sleep(50 * time.Millisecond)
+
+	// 4. Command mode -> :space -> Arcade.
+	_, _ = stdin.Write([]byte(":space\r"))
+	_ = readUntilContains(t, stdout, "ASTEROID FIELD", 3*time.Second)
+
+	// 5. Launch game, resize undersized (30x12), resize back (100x30) -> PAUSED, resume ('p'), exit ('Esc').
+	_, _ = stdin.Write([]byte(" "))
+	time.Sleep(100 * time.Millisecond)
+	if err := sess.WindowChange(12, 30); err != nil {
+		t.Fatalf("WindowChange(12, 30): %v", err)
+	}
+	_ = readUntilContains(t, stdout, "Terminal too small", 3*time.Second)
+
+	if err := sess.WindowChange(30, 100); err != nil {
+		t.Fatalf("WindowChange(30, 100): %v", err)
+	}
+	_ = readUntilContains(t, stdout, "PAUSED", 3*time.Second)
+
+	_, _ = stdin.Write([]byte("p"))
+	time.Sleep(100 * time.Millisecond)
+
+	// 6. Esc returns to portfolio, then 'q' disconnects cleanly.
+	_, _ = stdin.Write([]byte{0x1b})
+	_ = readUntilContains(t, stdout, "Ask AI is currently disabled", 3*time.Second)
+	_, _ = stdin.Write([]byte("q"))
+
+	if err := sess.Wait(); err != nil {
+		t.Fatalf("sess.Wait() after q: %v", err)
+	}
+}
