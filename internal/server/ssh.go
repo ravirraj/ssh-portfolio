@@ -42,6 +42,7 @@ type Server struct {
 	fingerprint    string
 	activeConn     atomic.Int64
 	activeSessions atomic.Int64
+	activeChannels atomic.Int64
 	sessionSeq     atomic.Uint64
 }
 
@@ -117,7 +118,7 @@ func New(cfg config.Config, data portfolio.Portfolio, logger *slog.Logger) (*Ser
 		return false
 	}
 	sshSrv.ChannelHandlers = map[string]ssh.ChannelHandler{
-		"session": ssh.DefaultSessionHandler,
+		"session": s.sessionChannelHandler(),
 	}
 	sshSrv.RequestHandlers = map[string]ssh.RequestHandler{}
 	sshSrv.SubsystemHandlers = map[string]ssh.SubsystemHandler{}
@@ -340,6 +341,20 @@ func requirePTYMiddleware() wish.Middleware {
 			}
 			next(sess)
 		}
+	}
+}
+
+func (s *Server) sessionChannelHandler() ssh.ChannelHandler {
+	return func(srv *ssh.Server, conn *gossh.ServerConn, newChan gossh.NewChannel, ctx ssh.Context) {
+		cur := s.activeChannels.Add(1)
+		if cur > int64(s.cfg.MaxSessions) {
+			s.activeChannels.Add(-1)
+			s.logger.Warn("session channel limit reached, rejecting channel", "limit", s.cfg.MaxSessions)
+			_ = newChan.Reject(gossh.ResourceShortage, "server is at session capacity")
+			return
+		}
+		defer s.activeChannels.Add(-1)
+		ssh.DefaultSessionHandler(srv, conn, newChan, ctx)
 	}
 }
 

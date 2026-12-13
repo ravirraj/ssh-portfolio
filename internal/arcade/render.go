@@ -5,12 +5,58 @@ import (
 	"math"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/ravirraj/tui-portfolio/internal/ui"
 )
 
 // RenderPlayfield draws the HUD, bordered Braille/ASCII playfield, and state overlays.
 func RenderPlayfield(t ui.Theme, e *Engine, canvas *Canvas, termW, termH int, asciiFallback bool) string {
 	return renderPlayfield(t, e, canvas, ComputeLayout(termW, termH), asciiFallback, false)
+}
+
+type styleAffix struct {
+	prefix string
+	suffix string
+}
+
+func extractAffix(s lipgloss.Style) styleAffix {
+	rendered := s.Render("\x01")
+	pre, suf, ok := strings.Cut(rendered, "\x01")
+	if !ok {
+		return styleAffix{}
+	}
+	return styleAffix{prefix: pre, suffix: suf}
+}
+
+func writeStyledRow(b *strings.Builder, canvas *Canvas, cy, fieldCols int, asciiFallback bool, affixes [6]styleAffix) {
+	activeLayer := uint8(0)
+	inSpan := false
+	for cx := 0; cx < fieldCols; cx++ {
+		r, layer := canvas.Cell(cx, cy, asciiFallback)
+		if r == ' ' {
+			if inSpan {
+				b.WriteString(affixes[activeLayer].suffix)
+				inSpan = false
+			}
+			b.WriteByte(' ')
+			continue
+		}
+		if int(layer) >= len(affixes) {
+			layer = LayerStar
+		}
+		if !inSpan || layer != activeLayer {
+			if inSpan {
+				b.WriteString(affixes[activeLayer].suffix)
+			}
+			b.WriteString(affixes[layer].prefix)
+			activeLayer = layer
+			inSpan = true
+		}
+		b.WriteRune(r)
+	}
+	if inSpan {
+		b.WriteString(affixes[activeLayer].suffix)
+	}
 }
 
 func renderPlayfield(t ui.Theme, e *Engine, canvas *Canvas, lay PlayfieldLayout, asciiFallback, capacityErr bool) string {
@@ -63,30 +109,12 @@ func renderPlayfield(t ui.Theme, e *Engine, canvas *Canvas, lay PlayfieldLayout,
 		canvas.Set(sx, sy-2, LayerShip)
 	}
 
-	// Convert Braille/ASCII grid to lines.
-	gridLines := make([]string, fieldRows)
-	for cy := 0; cy < fieldRows; cy++ {
-		var row strings.Builder
-		for cx := 0; cx < fieldCols; cx++ {
-			r, layer := canvas.Cell(cx, cy, asciiFallback)
-			if r == ' ' {
-				row.WriteByte(' ')
-				continue
-			}
-			ch := string(r)
-			switch layer {
-			case LayerShip, LayerProjectile:
-				row.WriteString(t.HeroTitle.Render(ch))
-			case LayerParticle:
-				row.WriteString(t.AccentLabel.Render(ch))
-			case LayerAsteroid:
-				row.WriteString(t.SecondaryText.Render(ch))
-			default:
-				row.WriteString(t.MutedText.Render(ch))
-			}
-		}
-		gridLines[cy] = row.String()
-	}
+	var affixes [6]styleAffix
+	affixes[LayerStar] = extractAffix(t.MutedText)
+	affixes[LayerAsteroid] = extractAffix(t.SecondaryText)
+	affixes[LayerParticle] = extractAffix(t.AccentLabel)
+	affixes[LayerProjectile] = extractAffix(t.HeroTitle)
+	affixes[LayerShip] = affixes[LayerProjectile]
 
 	// Overlay state banner cleanly in the middle row when not actively playing.
 	overlayMsg := ""
@@ -102,15 +130,18 @@ func renderPlayfield(t ui.Theme, e *Engine, canvas *Canvas, lay PlayfieldLayout,
 	case StateGameOver:
 		overlayMsg = fmt.Sprintf("GAME OVER · SCORE %05d — R RESTART", e.Score)
 	}
+	midRow := -1
+	var overlayLine string
 	if overlayMsg != "" && fieldRows >= 3 {
-		midRow := fieldRows / 2
-		gridLines[midRow] = centerOverlayLine(t, overlayMsg, fieldCols)
+		midRow = fieldRows / 2
+		overlayLine = centerOverlayLine(t, overlayMsg, fieldCols)
 	}
 
 	// Build HUD + Bordered Box + Footer, centered horizontally.
 	boxW := fieldCols + lay.BorderCols
 	padLeft := max(0, (termW-boxW)/2)
 	margin := strings.Repeat(" ", padLeft)
+	rightPad := strings.Repeat(" ", max(0, termW-padLeft-boxW))
 
 	hullStr := strings.Repeat("◆", e.Ship.Hull) + strings.Repeat("◇", InitialHull-e.Ship.Hull)
 	hudLeft := t.HeroTitle.Render("ASTEROID FIELD")
@@ -131,27 +162,72 @@ func renderPlayfield(t ui.Theme, e *Engine, canvas *Canvas, lay PlayfieldLayout,
 		}
 	}
 
-	topBorder := t.Separator.Render("┌" + strings.Repeat("─", fieldCols) + "┐")
-	botBorder := t.Separator.Render("└" + strings.Repeat("─", fieldCols) + "┘")
+	hBar := strings.Repeat("─", fieldCols)
+	topBorder := t.Separator.Render("┌" + hBar + "┐")
+	botBorder := t.Separator.Render("└" + hBar + "┘")
 	vBar := t.Separator.Render("│")
 
-	var out []string
-	out = append(out, ui.PadRight(margin+hudLine, termW))
-	out = append(out, ui.PadRight(margin+topBorder, termW))
-	for _, gl := range gridLines {
-		out = append(out, ui.PadRight(margin+vBar+gl+vBar, termW))
-	}
-	out = append(out, ui.PadRight(margin+botBorder, termW))
+	var frame strings.Builder
+	frame.Grow(termW * termH * 2)
 
-	hints := arcadeFooterHints(e.State)
-	out = append(out, ui.PadRight(margin+ui.RenderFooter(t, hints, boxW, ""), termW))
-	for len(out) < termH {
-		out = append(out, strings.Repeat(" ", termW))
+	linesWritten := 0
+	writeLine := func(s string) {
+		if linesWritten >= termH {
+			return
+		}
+		if linesWritten > 0 {
+			frame.WriteByte('\n')
+		}
+		frame.WriteString(s)
+		linesWritten++
 	}
-	if len(out) > termH {
-		out = out[:termH]
+
+	writeLine(margin + hudLine + rightPad)
+	if linesWritten < termH {
+		frame.WriteByte('\n')
+		frame.WriteString(margin)
+		frame.WriteString(topBorder)
+		frame.WriteString(rightPad)
+		linesWritten++
 	}
-	return strings.Join(out, "\n")
+
+	for cy := 0; cy < fieldRows && linesWritten < termH; cy++ {
+		frame.WriteByte('\n')
+		frame.WriteString(margin)
+		frame.WriteString(vBar)
+		if cy == midRow {
+			frame.WriteString(overlayLine)
+		} else {
+			writeStyledRow(&frame, canvas, cy, fieldCols, asciiFallback, affixes)
+		}
+		frame.WriteString(vBar)
+		frame.WriteString(rightPad)
+		linesWritten++
+	}
+
+	if linesWritten < termH {
+		frame.WriteByte('\n')
+		frame.WriteString(margin)
+		frame.WriteString(botBorder)
+		frame.WriteString(rightPad)
+		linesWritten++
+	}
+
+	if linesWritten < termH {
+		hints := arcadeFooterHints(e.State)
+		footer := ui.RenderFooter(t, hints, boxW, "")
+		writeLine(margin + footer + rightPad)
+	}
+
+	if linesWritten < termH {
+		blankLine := strings.Repeat(" ", termW)
+		for linesWritten < termH {
+			frame.WriteByte('\n')
+			frame.WriteString(blankLine)
+			linesWritten++
+		}
+	}
+	return frame.String()
 }
 
 func centerOverlayLine(t ui.Theme, msg string, width int) string {

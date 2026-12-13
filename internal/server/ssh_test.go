@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -570,5 +571,110 @@ func TestSSHEndToEndPortfolioSearchCommandAssistantArcadeResize(t *testing.T) {
 
 	if err := sess.Wait(); err != nil {
 		t.Fatalf("sess.Wait() after q: %v", err)
+	}
+}
+
+func TestDormantChannelsBounded(t *testing.T) {
+	srv, addr, _ := startTestServerWithConfig(t, config.Config{
+		Host:               "127.0.0.1",
+		Port:               2222,
+		DevEphemeralKey:    true,
+		MaxConnections:     4,
+		MaxSessions:        2,
+		IdleTimeout:        10 * time.Second,
+		MaxSessionDuration: 30 * time.Second,
+		HandshakeTimeout:   2 * time.Second,
+	})
+
+	c := dialSSH(t, addr)
+	defer c.Close()
+
+	// Open MaxSessions=2 dormant channels without starting Shell/Exec.
+	s1, err := c.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession 1: %v", err)
+	}
+	s2, err := c.NewSession()
+	if err != nil {
+		t.Fatalf("NewSession 2: %v", err)
+	}
+
+	// 3rd dormant channel must be rejected at channel open.
+	if s3, err := c.NewSession(); err == nil {
+		_ = s3.Close()
+		t.Fatal("expected 3rd dormant session channel to be rejected")
+	}
+
+	_ = s1.Close()
+	_ = s2.Close()
+	_ = c.Close()
+	waitForCountersZero(t, srv)
+}
+
+func TestResourceCleanupAndSoak(t *testing.T) {
+	srv, addr, _ := startTestServerWithConfig(t, config.Config{
+		Host:               "127.0.0.1",
+		Port:               2222,
+		DevEphemeralKey:    true,
+		MaxConnections:     20,
+		MaxSessions:        20,
+		IdleTimeout:        15 * time.Second,
+		MaxSessionDuration: 30 * time.Second,
+		HandshakeTimeout:   2 * time.Second,
+	})
+
+	runtimeGC := func() (uint64, int) {
+		// Trigger GC twice to measure live heap after unreachable objects are collected.
+		runtime.GC()
+		runtime.GC()
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		return ms.HeapAlloc, runtime.NumGoroutine()
+	}
+
+	// Warmup one session so package/server lazy init is complete.
+	cw := dialSSH(t, addr)
+	sw, _ := cw.NewSession()
+	_ = sw.RequestPty("xterm-256color", 24, 80, gossh.TerminalModes{})
+	ow, _ := sw.StdoutPipe()
+	iw, _ := sw.StdinPipe()
+	_ = sw.Shell()
+	_ = readUntilContains(t, ow, "Raviraj Patil", 2*time.Second)
+	_, _ = iw.Write([]byte("q"))
+	_ = sw.Wait()
+	_ = sw.Close()
+	_ = cw.Close()
+	waitForCountersZero(t, srv)
+
+	beforeHeap, beforeG := runtimeGC()
+
+	// 100 connect/disconnect cycles with portfolio navigation & arcade entry/exit.
+	for i := 0; i < 100; i++ {
+		c := dialSSH(t, addr)
+		s, _ := c.NewSession()
+		_ = s.RequestPty("xterm-256color", 24, 80, gossh.TerminalModes{})
+		out, _ := s.StdoutPipe()
+		in, _ := s.StdinPipe()
+		_ = s.Shell()
+		_ = readUntilContains(t, out, "Raviraj Patil", 2*time.Second)
+		if i%10 == 0 {
+			_, _ = in.Write([]byte(":space\r"))
+			_ = readUntilContains(t, out, "ASTEROID FIELD", 2*time.Second)
+			_, _ = in.Write([]byte{0x1b})
+			_ = readUntilContains(t, out, "Overview", 2*time.Second)
+		}
+		_, _ = in.Write([]byte("q"))
+		_ = s.Wait()
+		_ = s.Close()
+		_ = c.Close()
+	}
+	waitForCountersZero(t, srv)
+
+	afterHeap, afterG := runtimeGC()
+	t.Logf("Soak 100 cycles: heap_before=%d B heap_after=%d B goroutines_before=%d goroutines_after=%d",
+		beforeHeap, afterHeap, beforeG, afterG)
+
+	if afterG > beforeG+4 {
+		t.Fatalf("goroutine leak suspected: before=%d after=%d", beforeG, afterG)
 	}
 }
